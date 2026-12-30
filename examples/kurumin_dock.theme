@@ -1,0 +1,57 @@
+# Kurumin Dock — barra central inferior com lançadores, no estilo das docks SuperKaramba.
+# x/y foram calculados para 1024x768, como faziam os temas da época (o SuperKaramba
+# original posiciona nessas coordenadas). No karamba-rs, CENTER=true centraliza a dock
+# em qualquer resolução e BOTTOMBAR=true reserva a faixa para as janelas não cobrirem.
+
+karamba x=282 y=692 w=460 h=76 bottombar=true center=true ontop=true locked=true
+
+defaultfont font="DejaVu Sans" fontsize=9 color=220,230,245 bgcolor=0,0,0 shadow=1
+
+image x=0 y=0 path="kurumin_dock/dock_bg.png"
+
+# ---- Monitores compactos ----------------------------------------------------
+<group> x=14 y=12
+text x=0 y=0 value="CPU"
+text x=70 y=0 sensor=cpu format="%load%" align=right
+image x=0 y=14 path="kurumin_dock/mini_bg.png"
+bar x=1 y=15 path="kurumin_dock/mini_bar.png" sensor=cpu
+text x=0 y=26 value="RAM"
+text x=70 y=26 sensor=memory format="%umb MB" align=right
+image x=0 y=40 path="kurumin_dock/mini_bg.png"
+bar x=1 y=41 path="kurumin_dock/mini_bar.png" sensor=memory format="%umb"
+</group>
+
+# ---- Lançadores (ícone + rótulo + área clicável) ---------------------------
+<group> x=100 y=8
+image x=0 y=0 path="kurumin_dock/term.png"
+text x=22 y=48 value="Terminal" align=center
+clickarea x=0 y=0 w=44 h=60 onclick="x-terminal-emulator || foot || alacritty || kitty || konsole || xterm"
+</group>
+
+<group> x=156 y=8
+image x=0 y=0 path="kurumin_dock/home.png"
+text x=22 y=48 value="Pessoal" align=center
+clickarea x=0 y=0 w=44 h=60 onclick="xdg-open $HOME"
+</group>
+
+<group> x=212 y=8
+image x=0 y=0 path="kurumin_dock/web.png"
+text x=22 y=48 value="Internet" align=center
+clickarea x=0 y=0 w=44 h=60 onclick="x-www-browser || firefox || chromium || xdg-open https://www.debian.org"
+</group>
+
+<group> x=268 y=8
+image x=0 y=0 path="kurumin_dock/edit.png"
+text x=22 y=48 value="Editor" align=center
+clickarea x=0 y=0 w=44 h=60 onclick="mousepad || kate || gnome-text-editor || gedit || x-terminal-emulator -e nano"
+</group>
+
+<group> x=324 y=8
+image x=0 y=0 path="kurumin_dock/mon.png"
+text x=22 y=48 value="Processos" align=center
+clickarea x=0 y=0 w=44 h=60 onclick="x-terminal-emulator -e htop || foot htop || kitty htop || alacritty -e htop || xterm -e htop"
+</group>
+
+# ---- Relógio ----------------------------------------------------------------
+text x=416 y=12 sensor=time format="hh:mm" fontsize=22 align=center color=255,255,255
+text x=416 y=44 sensor=time format="ddd dd/MM" fontsize=10 align=center color=255,170,50

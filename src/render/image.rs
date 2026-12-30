@@ -1,0 +1,66 @@
+//! PNG / JPEG decoding into premultiplied tiny-skia pixmaps, cached per theme.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use tiny_skia::{IntSize, Pixmap};
+use zune_jpeg::JpegDecoder;
+use zune_jpeg::zune_core::colorspace::ColorSpace;
+use zune_jpeg::zune_core::options::DecoderOptions;
+
+use crate::theme::Source;
+
+pub fn decode(bytes: &[u8]) -> Option<Pixmap> {
+    if bytes.starts_with(b"\x89PNG") {
+        return Pixmap::decode_png(bytes).ok();
+    }
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+        let mut dec = JpegDecoder::new_with_options(std::io::Cursor::new(bytes), opts);
+        let rgba = dec.decode().ok()?;
+        let (w, h) = dec.dimensions()?;
+        // JPEG has no alpha, so RGBA is already premultiplied.
+        return Pixmap::from_vec(rgba, IntSize::from_wh(w as u32, h as u32)?);
+    }
+    None
+}
+
+#[derive(Default)]
+pub struct ImageCache {
+    images: HashMap<String, Option<Rc<Pixmap>>>,
+}
+
+impl ImageCache {
+    /// Loads `path` (theme-relative unless absolute); failures are reported once.
+    pub fn get(&mut self, source: &Source, path: &str) -> Option<Rc<Pixmap>> {
+        if path.is_empty() {
+            return None;
+        }
+        self.images
+            .entry(path.to_string())
+            .or_insert_with(|| {
+                let img = source.read(path).and_then(|b| decode(&b)).map(Rc::new);
+                if img.is_none() {
+                    eprintln!("karamba-rs: cannot load image {path} (PNG and JPEG are supported)");
+                }
+                img
+            })
+            .clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_png_and_rejects_garbage() {
+        let mut pm = Pixmap::new(3, 2).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(10, 20, 30, 255));
+        let png = pm.encode_png().unwrap();
+        let back = decode(&png).unwrap();
+        assert_eq!((back.width(), back.height()), (3, 2));
+        assert_eq!(&back.data()[..4], &[10, 20, 30, 255]);
+        assert!(decode(b"GIF89a").is_none());
+    }
+}

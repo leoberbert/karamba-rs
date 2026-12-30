@@ -1,0 +1,80 @@
+# Kurumin Classic — monitor lateral no estilo dos desktops KDE 3 / Kurumin Linux.
+# Sintaxe SuperKaramba pura: funciona no superkaramba original e no karamba-rs.
+# As imagens ficam em kurumin_classic/ (caminhos relativos a este arquivo).
+
+karamba x=0 y=40 w=220 h=560 right=true locked=true interval=1000
+
+defaultfont font="DejaVu Sans" fontsize=11 color=220,230,245 bgcolor=0,0,0 shadow=1
+
+image x=0 y=0 path="kurumin_classic/bg.png"
+
+# ---- Cabeçalho ------------------------------------------------------------
+text x=16 y=12 value="Kurumin" font="DejaVu Sans" fontsize=20 color=255,170,50
+text x=204 y=20 sensor=hostname align=right fontsize=10 color=150,190,240
+text x=16 y=38 sensor=kernel format="Kernel %r" fontsize=10 color=150,190,240
+
+# ---- Relógio --------------------------------------------------------------
+text x=110 y=66 sensor=time format="hh:mm" fontsize=44 align=center color=255,255,255
+text x=110 y=118 sensor=time format="dddd, dd/MM/yyyy" fontsize=11 align=center
+text x=110 y=136 sensor=uptime format="Ligado há %d dia(s), %H:%M" fontsize=10 align=center color=150,190,240
+
+image x=16 y=158 path="kurumin_classic/sep.png"
+
+# ---- CPU ------------------------------------------------------------------
+<group> x=16 y=166
+text x=0 y=0 value="CPU"
+text x=188 y=0 sensor=cpu format="%load%" align=right
+image x=0 y=18 path="kurumin_classic/bar_bg.png"
+bar x=1 y=19 path="kurumin_classic/bar.png" sensor=cpu
+graph x=0 y=32 w=188 h=34 points=95 sensor=cpu color=120,200,255 fillcolor=40,110,200,110
+text x=0 y=70 sensor=program program="cat /proc/loadavg" line=1 format="Carga: %1  %2  %3" fontsize=10 interval=5000 color=150,190,240
+text x=188 y=70 sensor=program program="ls -d /proc/[0-9]* | wc -l" line=1 format="%1 proc." fontsize=10 align=right interval=5000 color=150,190,240
+</group>
+
+image x=16 y=256 path="kurumin_classic/sep.png"
+
+# ---- Memória --------------------------------------------------------------
+<group> x=16 y=264
+text x=0 y=0 value="Memória"
+text x=188 y=0 sensor=memory format="%umb / %tm MB" align=right
+image x=0 y=18 path="kurumin_classic/bar_bg.png"
+bar x=1 y=19 path="kurumin_classic/bar.png" sensor=memory format="%umb"
+text x=0 y=32 value="Swap"
+text x=188 y=32 sensor=memory format="%us / %ts MB" align=right
+image x=0 y=50 path="kurumin_classic/bar_bg.png"
+bar x=1 y=51 path="kurumin_classic/bar.png" sensor=memory format="%us"
+</group>
+
+image x=16 y=330 path="kurumin_classic/sep.png"
+
+# ---- Discos (clique abre o gerenciador de arquivos) ------------------------
+<group> x=16 y=338
+text x=0 y=0 value="Sistema /"
+text x=188 y=0 sensor=disk mountpoint=/ format="%fg GB livres" align=right
+image x=0 y=18 path="kurumin_classic/bar_bg.png"
+bar x=1 y=19 path="kurumin_classic/bar.png" sensor=disk mountpoint=/ format="%up"
+text x=0 y=32 value="Pessoal /home"
+text x=188 y=32 sensor=disk mountpoint=/home format="%fg GB livres" align=right
+image x=0 y=50 path="kurumin_classic/bar_bg.png"
+bar x=1 y=51 path="kurumin_classic/bar.png" sensor=disk mountpoint=/home format="%up"
+clickarea x=0 y=0 w=188 h=60 onclick="xdg-open $HOME"
+</group>
+
+image x=16 y=404 path="kurumin_classic/sep.png"
+
+# ---- Rede -----------------------------------------------------------------
+<group> x=16 y=412
+text x=0 y=0 sensor=network format="Rede: %dev"
+text x=188 y=0 sensor=network format="%ip" align=right fontsize=10 color=150,190,240
+text x=0 y=18 sensor=network format="↓ %in KB/s" decimals=1 color=120,230,140
+text x=188 y=18 sensor=network format="↑ %out KB/s" decimals=1 align=right color=255,180,80
+graph x=0 y=36 w=188 h=40 points=95 sensor=network format="%in" max=500 color=120,230,140 fillcolor=40,150,70,90
+graph x=0 y=36 w=188 h=40 points=95 sensor=network format="%out" max=500 color=255,180,80
+</group>
+
+image x=16 y=494 path="kurumin_classic/sep.png"
+
+# ---- Atalho ---------------------------------------------------------------
+text x=110 y=506 value="[ Abrir terminal ]" align=center color=255,170,50
+clickarea x=40 y=502 w=140 h=24 onclick="x-terminal-emulator || foot || alacritty || kitty || konsole || xterm"
+text x=110 y=532 sensor=time format="'karamba-rs' · ddd" fontsize=9 align=center color=150,190,240

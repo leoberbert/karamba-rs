@@ -1,0 +1,315 @@
+//! Software rendering of a widget into a premultiplied RGBA pixmap.
+
+pub mod image;
+pub mod text;
+
+use tiny_skia::{
+    FillRule, FilterQuality, Paint, PathBuilder, Pattern, Pixmap, Rect, SpreadMode, Stroke,
+    Transform,
+};
+
+use crate::theme::{Align, Color};
+use crate::widget::{Meter, State, Widget};
+use text::{ClipRect, TextRenderer};
+
+fn sk_color(c: Color) -> tiny_skia::Color {
+    tiny_skia::Color::from_rgba8(c.r, c.g, c.b, c.a)
+}
+
+fn solid(c: Color, anti_alias: bool) -> Paint<'static> {
+    let mut p = Paint::default();
+    p.set_color(sk_color(c));
+    p.anti_alias = anti_alias;
+    p
+}
+
+/// Draws every visible meter in creation order, offset by (ox, oy).
+pub fn draw_widget(w: &Widget, pm: &mut Pixmap, ox: i32, oy: i32, text: &mut TextRenderer) {
+    for m in w.meters.iter().filter(|m| !m.hidden) {
+        match &m.state {
+            State::Text { lines, props, .. } => draw_text(m, lines, props, pm, ox, oy, text),
+            State::Image { img: Some(img), .. } => blit(pm, img, ox + m.x, oy + m.y),
+            State::Image { img: None, .. } => {}
+            State::Bar { .. } => draw_bar(m, pm, ox, oy),
+            State::Graph { .. } => draw_graph(m, pm, ox, oy),
+            State::Click { preview: true, .. } => {
+                // QPainter::drawRect with the default 1 px black pen covers w+1 x h+1 pixels.
+                let Some(r) = Rect::from_xywh(
+                    (ox + m.x) as f32 + 0.5,
+                    (oy + m.y) as f32 + 0.5,
+                    m.w as f32,
+                    m.h as f32,
+                ) else {
+                    continue;
+                };
+                let path = PathBuilder::from_rect(r);
+                pm.stroke_path(
+                    &path,
+                    &solid(Color::BLACK, false),
+                    &Stroke::default(),
+                    Transform::identity(),
+                    None,
+                );
+            }
+            State::Click { .. } => {}
+        }
+    }
+}
+
+/// `TextLabel::paint`: lines stacked by line height, aligned inside the meter box.
+/// Without W/H the box is the text extent and X is its left, right or center anchor.
+fn draw_text(
+    m: &Meter,
+    lines: &[String],
+    props: &crate::theme::TextProps,
+    pm: &mut Pixmap,
+    ox: i32,
+    oy: i32,
+    text: &mut TextRenderer,
+) {
+    if lines.iter().all(String::is_empty) {
+        return;
+    }
+    let Some(font) = text.font(&props.font, props.fixed_pitch) else {
+        return;
+    };
+    let px = if props.font_size > 0 {
+        props.font_size as f32
+    } else {
+        12.0
+    };
+    let (_, line_h) = text.line_metrics(&font, px);
+    let widths: Vec<i32> = lines.iter().map(|l| text.width(&font, px, l)).collect();
+    let text_w = widths.iter().copied().max().unwrap_or(0);
+    let sized = m.w > 0 && m.h > 0;
+    let (box_x, box_w) = if sized {
+        (m.x, m.w)
+    } else {
+        match props.align {
+            Align::Left => (m.x, text_w),
+            Align::Right => (m.x - text_w, text_w),
+            Align::Center => (m.x - text_w / 2, text_w),
+        }
+    };
+    let clip = |dx: i32| {
+        if sized {
+            ClipRect {
+                x0: ox + m.x + dx,
+                y0: oy + m.y + dx,
+                x1: ox + m.x + m.w + dx,
+                y1: oy + m.y + m.h + dx,
+            }
+        } else {
+            ClipRect {
+                x0: i32::MIN,
+                y0: i32::MIN,
+                x1: i32::MAX,
+                y1: i32::MAX,
+            }
+        }
+    };
+    for (i, (line, &lw)) in lines.iter().zip(&widths).enumerate() {
+        let dx = match props.align {
+            Align::Left => 0,
+            Align::Right => box_w - lw,
+            Align::Center => (box_w - lw) / 2,
+        };
+        let x = ox + box_x + dx;
+        let top = oy + m.y + i as i32 * line_h;
+        let s = props.shadow;
+        if s != 0 {
+            text.draw(pm, &font, px, line, x + s, top + s, props.bg_color, clip(s));
+        }
+        text.draw(pm, &font, px, line, x, top, props.color, clip(0));
+    }
+}
+
+/// `Bar::paint`: the image is tiled over the filled part (from the bottom when vertical).
+fn draw_bar(m: &Meter, pm: &mut Pixmap, ox: i32, oy: i32) {
+    let State::Bar {
+        img,
+        color,
+        vertical,
+        shown,
+        ..
+    } = &m.state
+    else {
+        return;
+    };
+    if *shown <= 0 {
+        return;
+    }
+    let (x, y) = ((ox + m.x) as f32, (oy + m.y) as f32);
+    let v = *shown as f32;
+    let rect = if *vertical {
+        Rect::from_xywh(x, y + m.h as f32 - v, m.w as f32, v)
+    } else {
+        Rect::from_xywh(x, y, v, m.h as f32)
+    };
+    let Some(rect) = rect else { return };
+    let paint = match (img, color) {
+        (Some(img), _) => {
+            let origin = if *vertical {
+                Transform::from_translate(x, y + m.h as f32 - img.height() as f32)
+            } else {
+                Transform::from_translate(x, y)
+            };
+            Paint {
+                shader: Pattern::new(
+                    Pixmap::as_ref(img),
+                    SpreadMode::Repeat,
+                    FilterQuality::Nearest,
+                    1.0,
+                    origin,
+                ),
+                anti_alias: false,
+                ..Paint::default()
+            }
+        }
+        (None, Some(c)) => solid(*c, false),
+        (None, None) => return,
+    };
+    pm.fill_rect(rect, &paint, Transform::identity(), None);
+}
+
+/// `Graph::paint`: newest value first; scroll right draws it on the right edge.
+fn draw_graph(m: &Meter, pm: &mut Pixmap, ox: i32, oy: i32) {
+    let State::Graph {
+        values,
+        min,
+        max,
+        color,
+        fill,
+        plot_down,
+        scroll_left,
+        ..
+    } = &m.state
+    else {
+        return;
+    };
+    let n = values.len().saturating_sub(1).max(1);
+    let (w, h) = (m.w as f32, m.h as f32);
+    let dir = if *plot_down { -1.0 } else { 1.0 };
+    let (top, bottom) = if *plot_down { (h, 0.0) } else { (0.0, h) };
+    let range = (*max - *min) as f32;
+    let h_step = w / n as f32;
+    let v_step = if range != 0.0 {
+        -(h * dir / range)
+    } else {
+        0.0
+    };
+    let mut pts = Vec::with_capacity(values.len());
+    for k in 0..values.len() {
+        let i = if *scroll_left {
+            k
+        } else {
+            values.len() - 1 - k
+        };
+        let raw = values[i];
+        let v = if raw <= *min {
+            bottom
+        } else if raw >= *max {
+            top
+        } else {
+            (raw - *min) as f32 * v_step + bottom
+        };
+        pts.push((h_step * k as f32, v));
+    }
+    let tf = Transform::from_translate((ox + m.x) as f32, (oy + m.y) as f32);
+    if let Some(fc) = fill {
+        let baseline = -(*min as f32) * v_step + bottom;
+        let mut pb = PathBuilder::new();
+        pb.move_to(pts[0].0, baseline);
+        for &(x, y) in &pts {
+            pb.line_to(x, y);
+        }
+        pb.line_to(pts[pts.len() - 1].0, baseline);
+        pb.close();
+        if let Some(path) = pb.finish() {
+            pm.fill_path(&path, &solid(*fc, true), FillRule::Winding, tf, None);
+        }
+    }
+    let mut pb = PathBuilder::new();
+    pb.move_to(pts[0].0, pts[0].1);
+    for &(x, y) in &pts[1..] {
+        pb.line_to(x, y);
+    }
+    if let Some(path) = pb.finish() {
+        pm.stroke_path(&path, &solid(*color, true), &Stroke::default(), tf, None);
+    }
+}
+
+/// Source-over copy of a premultiplied pixmap at an integer position. Much cheaper
+/// than the generic pipeline (`draw_pixmap`) for the unscaled images themes use.
+pub fn blit(dst: &mut Pixmap, src: &Pixmap, x: i32, y: i32) {
+    let (dw, dh) = (dst.width() as i32, dst.height() as i32);
+    let (sw, sh) = (src.width() as i32, src.height() as i32);
+    let (x0, y0) = (x.max(0), y.max(0));
+    let (x1, y1) = ((x + sw).min(dw), (y + sh).min(dh));
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let s = src.data();
+    let d = dst.data_mut();
+    let row_len = ((x1 - x0) * 4) as usize;
+    for py in y0..y1 {
+        let si = (((py - y) * sw + (x0 - x)) * 4) as usize;
+        let di = ((py * dw + x0) * 4) as usize;
+        let (srow, drow) = (&s[si..si + row_len], &mut d[di..di + row_len]);
+        for (sp, dp) in srow.chunks_exact(4).zip(drow.chunks_exact_mut(4)) {
+            match sp[3] {
+                0 => {}
+                255 => dp.copy_from_slice(sp),
+                a => {
+                    let inv = 255 - a as u32;
+                    for c in 0..4 {
+                        dp[c] = (sp[c] as u32 + (dp[c] as u32 * inv + 127) / 255) as u8;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Copies premultiplied RGBA into a little-endian ARGB8888 (B, G, R, A) buffer.
+pub fn to_argb8888(src: &[u8], dst: &mut [u8]) {
+    for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+        d[0] = s[2];
+        d[1] = s[1];
+        d[2] = s[0];
+        d[3] = s[3];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blit_blends_and_clips() {
+        let mut dst = Pixmap::new(3, 1).unwrap();
+        dst.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        let mut src = Pixmap::new(2, 1).unwrap();
+        // premultiplied: opaque red, then 50% green
+        src.data_mut()
+            .copy_from_slice(&[255, 0, 0, 255, 0, 128, 0, 128]);
+        blit(&mut dst, &src, 1, 0);
+        blit(&mut dst, &src, -5, 0);
+        let px: Vec<&[u8]> = dst.data().chunks(4).collect();
+        assert_eq!(
+            px,
+            [
+                &[0, 0, 255, 255][..],
+                &[255, 0, 0, 255],
+                &[0, 128, 127, 255]
+            ]
+        );
+    }
+
+    #[test]
+    fn argb_swizzle() {
+        let mut out = [0u8; 4];
+        to_argb8888(&[1, 2, 3, 4], &mut out);
+        assert_eq!(out, [3, 2, 1, 4]);
+    }
+}

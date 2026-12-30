@@ -1,0 +1,46 @@
+[package]
+name = "karamba-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.86"
+description = "SuperKaramba-compatible desktop widgets for Wayland (wlr-layer-shell)"
+license = "GPL-2.0-or-later"
+readme = "README.md"
+repository = "https://github.com/leoberbert/karamba-rs"
+keywords = ["wayland", "superkaramba", "widgets", "desktop", "layer-shell"]
+categories = ["gui"]
+
+[dependencies]
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+calloop = { version = "0.14", features = ["signals"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
+zune-jpeg = "0.5"
+ab_glyph = "0.2"
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+libc = "0.2"
+miniz_oxide = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[package.metadata.deb]
+maintainer = "Leo Berbert"
+copyright = "karamba-rs authors; theme format by the SuperKaramba authors"
+section = "x11"
+priority = "optional"
+depends = "$auto, fontconfig"
+extended-description = """\
+Runs classic SuperKaramba .theme/.skz widgets natively on Wayland compositors \
+that implement wlr-layer-shell (sway, niri, Hyprland, KWin, labwc, Wayfire)."""
+assets = [
+    ["target/release/karamba-rs", "usr/bin/", "755"],
+    ["examples/kurumin_classic.theme", "usr/share/karamba-rs/themes/", "644"],
+    ["examples/kurumin_classic/*", "usr/share/karamba-rs/themes/kurumin_classic/", "644"],
+    ["examples/kurumin_dock.theme", "usr/share/karamba-rs/themes/", "644"],
+    ["examples/kurumin_dock/*", "usr/share/karamba-rs/themes/kurumin_dock/", "644"],
+    ["README.md", "usr/share/doc/karamba-rs/", "644"],
+]
