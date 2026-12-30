@@ -81,6 +81,8 @@ pub struct Hover {
     pub input_changed: bool,
     /// A tooltip waits for `show_tip(serial)` after the delay.
     pub tip_pending: Option<u64>,
+    /// An auto-hiding dock waits for `auto_hide(serial)` after the delay.
+    pub hide_pending: Option<u64>,
 }
 
 pub struct Meter {
@@ -278,6 +280,9 @@ pub struct Widget {
     pub dock: Option<crate::dock::Dock>,
     pub tip: Option<Tip>,
     tip_serial: u64,
+    /// Pointer over the widget (auto-hide waits for it to leave).
+    pointer_in: bool,
+    hide_serial: u64,
     slots: Vec<Slot>,
     images: ImageCache,
     anim_carry: f64,
@@ -444,6 +449,10 @@ impl Widget {
                 meters: icon_meters,
                 panel,
                 background,
+                autohide: saved.autohide && theme.window.bottombar,
+                hidden: false,
+                hide: 0.0,
+                top: def.panel.as_ref().map_or(def.y, |p| def.y - p.padding),
                 transparent,
                 opacity: if transparent { 0.0 } else { 1.0 },
                 icon_size: def.icon_size,
@@ -475,6 +484,8 @@ impl Widget {
             dock,
             tip: None,
             tip_serial: 0,
+            pointer_in: false,
+            hide_serial: 0,
             slots,
             images,
             anim_carry: 0.0,
@@ -673,6 +684,10 @@ impl Widget {
         if click_through {
             return Some(Vec::new());
         }
+        if self.dock.as_ref().is_some_and(|d| d.autohide && d.hidden) {
+            let strip = crate::dock::REVEAL_STRIP;
+            return Some(vec![(0, self.window.h - strip, self.window.w, strip)]);
+        }
         let z = self.zoom.as_ref()?;
         let (w, h, r) = (self.window.w, self.window.h, z.reserve());
         let body = match z.edge() {
@@ -702,7 +717,19 @@ impl Widget {
                 .as_mut()
                 .is_some_and(|z| z.hover(at.map(|(x, y)| (x as f32, y as f32)))),
             tip_pending: None,
+            hide_pending: None,
         };
+        self.pointer_in = at.is_some();
+        if at.is_some() && self.dock.as_ref().is_some_and(|d| d.autohide && d.hidden) {
+            if let Some(d) = &mut self.dock {
+                d.hidden = false;
+            }
+            self.dirty = true;
+            out.input_changed = true;
+        }
+        if at.is_none() {
+            out.hide_pending = self.hide_request();
+        }
         for m in &mut self.meters {
             let inside = at.is_some_and(|(x, y)| m.image_contains(x, y));
             if let State::Image { roll: Some(r), .. } = &mut m.state {
@@ -781,6 +808,10 @@ impl Widget {
     /// for magnified icons.
     pub fn reserve(&self) -> i32 {
         let cfg = &self.window;
+        // Auto-hide: windows use the whole screen; the dock covers them when shown.
+        if self.dock.as_ref().is_some_and(|d| d.autohide) {
+            return 0;
+        }
         let panel = self.dock.as_ref().and_then(|d| d.panel);
         match &self.zoom {
             Some(z) => {
@@ -804,6 +835,45 @@ impl Widget {
         }
     }
 
+    /// Starts the auto-hide delay when the pointer is away; the serial to hide with.
+    pub fn hide_request(&mut self) -> Option<u64> {
+        if self.pointer_in || !self.dock.as_ref().is_some_and(|d| d.autohide && !d.hidden) {
+            return None;
+        }
+        self.hide_serial += 1;
+        Some(self.hide_serial)
+    }
+
+    /// Slides the dock away if nothing happened since `hide_request`. Returns whether
+    /// the input region changed.
+    pub fn auto_hide(&mut self, serial: u64) -> bool {
+        if self.pointer_in || serial != self.hide_serial {
+            return false;
+        }
+        let Some(d) = self.dock.as_mut().filter(|d| d.autohide && !d.hidden) else {
+            return false;
+        };
+        d.hidden = true;
+        self.dirty = true;
+        self.hide_tip();
+        true
+    }
+
+    /// How far the dock is drawn below its place (eased slide).
+    pub fn hide_offset(&self) -> i32 {
+        self.dock.as_ref().filter(|d| d.autohide).map_or(0, |d| {
+            let t = d.hide;
+            let eased = t * t * (3.0 - 2.0 * t);
+            ((self.window.h - d.top) as f32 * eased).round() as i32
+        })
+    }
+
+    fn sliding(&self) -> bool {
+        self.dock
+            .as_ref()
+            .is_some_and(|d| d.hide != if d.hidden { 1.0 } else { 0.0 })
+    }
+
     fn fading(&self) -> bool {
         self.dock
             .as_ref()
@@ -812,6 +882,7 @@ impl Widget {
 
     pub fn animating(&self) -> bool {
         self.fading()
+            || self.sliding()
             || self.zoom.as_ref().is_some_and(ZoomRow::animating)
             || self
                 .meters
@@ -821,6 +892,17 @@ impl Widget {
 
     /// Moves animated bars by one pixel per 5 ms elapsed and eases magnified icons.
     pub fn advance(&mut self, elapsed_ms: f64) {
+        if self.sliding() {
+            if let Some(d) = &mut self.dock {
+                let step = elapsed_ms as f32 / crate::dock::SLIDE_MS;
+                d.hide = if d.hidden {
+                    (d.hide + step).min(1.0)
+                } else {
+                    (d.hide - step).max(0.0)
+                };
+                self.dirty = true;
+            }
+        }
         if self.fading() {
             if let Some(d) = &mut self.dock {
                 let step = elapsed_ms as f32 / crate::dock::FADE_MS;
@@ -860,6 +942,7 @@ impl Widget {
     pub fn finish_animations(&mut self) {
         if let Some(d) = &mut self.dock {
             d.opacity = if d.transparent { 0.0 } else { 1.0 };
+            d.hide = if d.hidden { 1.0 } else { 0.0 };
         }
         if let Some(z) = &mut self.zoom {
             z.settle();

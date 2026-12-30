@@ -19,10 +19,21 @@ pub struct Dock {
     pub icon_size: i32,
     /// Magnification in tenths (18 = 1.8×).
     pub zoom: i32,
+    /// Auto-hide: slides below the screen edge when unused.
+    pub autohide: bool,
+    /// Target of the slide, and how far it got (0 shown, 1 hidden).
+    pub hidden: bool,
+    pub hide: f32,
+    /// Top of the visible dock (panel or icons): how far it slides.
+    pub top: i32,
 }
 
 /// Duration of the background fade.
 pub const FADE_MS: f32 = 260.0;
+/// Duration of the auto-hide slide.
+pub const SLIDE_MS: f32 = 240.0;
+/// Height of the strip at the screen edge that brings a hidden dock back.
+pub const REVEAL_STRIP: i32 = 4;
 
 /// The panel behind the icons: rounded, translucent, with a faint light edge.
 pub fn panel_pixmap(p: &crate::theme::DockPanel, w: u32, h: u32) -> Option<Pixmap> {

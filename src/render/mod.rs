@@ -38,6 +38,23 @@ fn solid(c: Color, anti_alias: bool) -> Paint<'static> {
 /// is drawn where its first icon is, and its tooltip last, above everything.
 pub fn draw_widget(w: &Widget, pm: &mut Pixmap, ox: i32, oy: i32, text: &mut TextRenderer) {
     let mut row_drawn = false;
+    // Auto-hide: a small handle marks where the hidden dock is, the dock slides down.
+    if let Some(d) = w.dock.as_ref().filter(|d| d.autohide && d.hide > 0.0) {
+        let handle = crate::zoom::RectF {
+            x: ox as f32 + w.window.w as f32 / 2.0 - 28.0,
+            y: (oy + w.window.h) as f32 - 5.0,
+            w: 56.0,
+            h: 3.0,
+        };
+        let c = crate::theme::Color {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: (150.0 * d.hide) as u8,
+        };
+        crate::menu::fill_round(pm, handle, 1.5, c);
+    }
+    let oy = oy + w.hide_offset();
     // The dock's panel/shelf, fading with "Transparent Dock".
     let (background, fade): (&[usize], f32) = w
         .dock

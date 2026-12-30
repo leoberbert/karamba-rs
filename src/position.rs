@@ -15,6 +15,8 @@ pub struct Saved {
     /// Dock icon size (px) and magnification (tenths) chosen in the menu.
     pub icon_size: Option<i32>,
     pub zoom: Option<i32>,
+    /// Dock slides away when unused (menu "Auto-hide").
+    pub autohide: bool,
 }
 
 fn config_file(id: &str, ext: &str) -> Option<PathBuf> {
@@ -65,6 +67,7 @@ pub fn parse(text: &str) -> Saved {
     let (mut x, mut y): (Option<i32>, Option<i32>) = (None, None);
     let mut locked = None;
     let mut transparent = false;
+    let mut autohide = false;
     let (mut icon_size, mut zoom) = (None, None);
     for line in text.lines().map(str::trim) {
         if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
@@ -81,6 +84,7 @@ pub fn parse(text: &str) -> Saved {
             ("internal", "dockTransparent") => transparent = v.trim() == "true",
             ("internal", "dockIconSize") => icon_size = v.trim().parse().ok(),
             ("internal", "dockZoom") => zoom = v.trim().parse().ok(),
+            ("internal", "dockAutoHide") => autohide = v.trim() == "true",
             _ => {}
         }
     }
@@ -90,12 +94,18 @@ pub fn parse(text: &str) -> Saved {
         transparent,
         icon_size,
         zoom,
+        autohide,
     }
 }
 
 fn serialize(s: &Saved) -> String {
     let mut out = String::new();
-    if s.locked.is_some() || s.transparent || s.icon_size.is_some() || s.zoom.is_some() {
+    if s.locked.is_some()
+        || s.transparent
+        || s.icon_size.is_some()
+        || s.zoom.is_some()
+        || s.autohide
+    {
         out.push_str("[internal]\n");
     }
     if let Some(l) = s.locked {
@@ -109,6 +119,9 @@ fn serialize(s: &Saved) -> String {
     }
     if let Some(v) = s.zoom {
         out.push_str(&format!("dockZoom={v}\n"));
+    }
+    if s.autohide {
+        out.push_str("dockAutoHide=true\n");
     }
     if let Some((x, y)) = s.pos {
         out.push_str(&format!("[theme]\nwidgetPosX={x}\nwidgetPosY={y}\n"));
@@ -160,6 +173,10 @@ pub fn save_dock_size(id: &str, icon_size: Option<i32>, zoom: Option<i32>) {
     });
 }
 
+pub fn save_autohide(id: &str, on: bool) {
+    update(id, |s| s.autohide = on);
+}
+
 pub fn save_transparent(id: &str, transparent: bool) {
     update(id, |s| s.transparent = transparent);
 }
@@ -171,7 +188,7 @@ mod tests {
     #[test]
     fn parses_and_round_trips_both_sections() {
         let s = parse(
-            "[internal]\nwidgetPosX=1\nlockedPosition=true\ndockTransparent=true\ndockIconSize=48\ndockZoom=14\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
+            "[internal]\nwidgetPosX=1\nlockedPosition=true\ndockTransparent=true\ndockIconSize=48\ndockZoom=14\ndockAutoHide=true\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
         );
         assert_eq!(
             s,
@@ -181,6 +198,7 @@ mod tests {
                 transparent: true,
                 icon_size: Some(48),
                 zoom: Some(14),
+                autohide: true,
             }
         );
         assert_eq!(parse(&serialize(&s)), s);

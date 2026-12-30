@@ -25,6 +25,7 @@ pub enum Action {
     /// Removes dock item `.0` (after the second click on its entry).
     DockRemove(usize),
     ToggleTransparent,
+    ToggleAutoHide,
     /// Dock icon size in px.
     DockIconSize(i32),
     /// Dock magnification in tenths.
@@ -76,6 +77,8 @@ pub struct DockEntries {
     pub transparent: Option<bool>,
     /// Icon size (px) and magnification (tenths).
     pub size: (i32, i32),
+    /// Auto-hide state; `None` where the dock cannot hide (not a bottom bar).
+    pub autohide: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -353,6 +356,18 @@ impl Menu {
                         tr("Transparent Dock", "Dock transparente"),
                         Action::ToggleTransparent,
                         "view-reveal",
+                        true,
+                        false,
+                    )
+                });
+            }
+            if let Some(on) = d.autohide {
+                entries.push(Entry {
+                    checked: Some(on),
+                    ..entry(
+                        tr("Auto-hide", "Ocultar automaticamente"),
+                        Action::ToggleAutoHide,
+                        "go-bottom",
                         true,
                         false,
                     )
@@ -715,6 +730,7 @@ mod tests {
             len: 3,
             transparent: Some(false),
             size: (64, 18),
+            autohide: None,
         };
         let m = Menu::new(true, true, Some(dock), &mut text);
         let actions: Vec<_> = m
@@ -741,6 +757,7 @@ mod tests {
                 len: 3,
                 transparent: None,
                 size: (64, 18),
+                autohide: None,
             }),
             &mut text,
         );
@@ -757,6 +774,7 @@ mod tests {
             len: 3,
             transparent: None,
             size: (64, 18),
+            autohide: None,
         };
         let mut m = Menu::new(true, true, Some(dock), &mut text);
         let mid = |m: &Menu, i: usize| (10.0, (m.tops[i] + ROW_H / 2.0) as f64);
@@ -772,6 +790,7 @@ mod tests {
                 len: 3,
                 transparent: None,
                 size: (64, 18),
+                autohide: None,
             }),
             &mut text,
         );
@@ -790,6 +809,7 @@ mod tests {
             len: 3,
             transparent: None,
             size: (32, 18),
+            autohide: None,
         };
         let mut m = Menu::new(true, true, Some(dock), &mut text);
         let i = m

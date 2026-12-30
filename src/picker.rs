@@ -60,6 +60,8 @@ pub struct Picker {
     query: String,
     /// Row Enter adds (index into `shown`), moved with the arrow keys.
     selected: usize,
+    /// Blinking caret phase.
+    caret_on: bool,
     icons: Icons,
     cache: HashMap<String, Option<Pixmap>>,
 }
@@ -84,6 +86,7 @@ impl Picker {
             portuguese: crate::menu::portuguese(),
             query: String::new(),
             selected: 0,
+            caret_on: true,
             icons: Icons::new(),
             cache: HashMap::new(),
         };
@@ -114,7 +117,14 @@ impl Picker {
 
     /// Typing searches (in every category); arrows choose, Enter adds, Escape clears the
     /// search or closes. `None` for keys that change nothing.
+    /// Flips the caret; called every `CARET_BLINK`.
+    pub fn blink(&mut self) {
+        self.caret_on = !self.caret_on;
+    }
+
     pub fn key(&mut self, key: &Key) -> Option<Press> {
+        // Typing shows the caret steadily until the next blink.
+        self.caret_on = true;
         match key {
             Key::Char(c) if !c.is_control() => {
                 if self.query.is_empty() {
@@ -243,7 +253,9 @@ impl Picker {
             w: 1.5,
             h: line_h as f32,
         };
-        fill_round(pm, caret, 0.0, ACCENT);
+        if self.caret_on {
+            fill_round(pm, caret, 0.0, ACCENT);
+        }
 
         for (i, (en, pt, _)) in CATEGORIES.iter().enumerate() {
             let top = TITLE_H + i as f32 * ROW_H;

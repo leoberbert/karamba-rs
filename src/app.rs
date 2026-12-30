@@ -25,6 +25,10 @@ use crate::widget::{Job, Widget};
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(200);
 /// Qt's tooltip wake-up delay.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(700);
+/// Unused time before an auto-hiding dock slides away.
+const AUTOHIDE_DELAY: Duration = Duration::from_millis(1200);
+/// Half period of the picker's caret.
+const CARET_BLINK: Duration = Duration::from_millis(530);
 
 /// Where widgets sit relative to normal windows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,6 +195,8 @@ struct OpenMenu<P> {
     content: Content,
     popup: P,
     dirty: bool,
+    /// The picker's caret timer.
+    blink: Option<RegistrationToken>,
 }
 
 pub struct ProgramResult {
@@ -374,6 +380,10 @@ impl<B: Backend> App<B> {
         if h.input_changed {
             self.backend.set_input(&mut v.win, &v.widget, &self.opts);
         }
+        if let Some(serial) = h.hide_pending {
+            self.schedule_hide(i, serial);
+        }
+        let v = &mut self.views[i];
         if let Some(serial) = h.tip_pending {
             let generation = v.generation;
             let timer = Timer::from_duration(TOOLTIP_DELAY);
@@ -385,6 +395,34 @@ impl<B: Backend> App<B> {
                     }
                     TimeoutAction::Drop
                 });
+        }
+    }
+
+    /// Hides view `i`'s dock after `AUTOHIDE_DELAY` unless the pointer came back (the
+    /// serial changes) or its menu is open.
+    fn schedule_hide(&mut self, i: usize, serial: u64) {
+        let generation = self.views[i].generation;
+        let timer = Timer::from_duration(AUTOHIDE_DELAY);
+        let _ = self
+            .handle
+            .insert_source(timer, move |_, _, app: &mut Self| {
+                let menu_open = app
+                    .menu
+                    .as_ref()
+                    .is_some_and(|m| m.generation == generation);
+                if let Some(v) = app.views.iter_mut().find(|v| v.generation == generation) {
+                    if !menu_open && v.widget.auto_hide(serial) {
+                        app.backend.set_input(&mut v.win, &v.widget, &app.opts);
+                    }
+                }
+                TimeoutAction::Drop
+            });
+    }
+
+    /// Starts the auto-hide delay of view `i` (opened, reloaded, menu closed).
+    fn arm_autohide(&mut self, i: usize) {
+        if let Some(serial) = self.views[i].widget.hide_request() {
+            self.schedule_hide(i, serial);
         }
     }
 
@@ -401,6 +439,7 @@ impl<B: Backend> App<B> {
             len: d.apps.len(),
             transparent: (!d.background.is_empty()).then_some(d.transparent),
             size: (d.icon_size, d.zoom),
+            autohide: v.widget.window.bottombar.then_some(d.autohide),
         });
         let menu = Menu::new(v.locked, !v.widget.window.is_bar(), dock, &mut self.text);
         self.open_popup(i, at, Content::Menu(menu));
@@ -409,6 +448,25 @@ impl<B: Backend> App<B> {
     fn open_popup(&mut self, i: usize, at: (f64, f64), content: Content) {
         let v = &self.views[i];
         let keyboard = matches!(content, Content::Picker(_));
+        let blink = keyboard
+            .then(|| {
+                let generation = v.generation;
+                let timer = Timer::from_duration(CARET_BLINK);
+                self.handle
+                    .insert_source(timer, move |_, _, app: &mut Self| match &mut app.menu {
+                        Some(m) if m.generation == generation => {
+                            let Content::Picker(p) = &mut m.content else {
+                                return TimeoutAction::Drop;
+                            };
+                            p.blink();
+                            m.dirty = true;
+                            TimeoutAction::ToDuration(CARET_BLINK)
+                        }
+                        _ => TimeoutAction::Drop,
+                    })
+                    .ok()
+            })
+            .flatten();
         if let Some(popup) = self.backend.open_menu(&v.win, at, content.size(), keyboard) {
             self.menu = Some(OpenMenu {
                 generation: v.generation,
@@ -416,6 +474,7 @@ impl<B: Backend> App<B> {
                 content,
                 popup,
                 dirty: true,
+                blink,
             });
         }
     }
@@ -483,7 +542,13 @@ impl<B: Backend> App<B> {
     /// Closes the menu (also when the compositor dismissed it).
     pub fn close_menu(&mut self) {
         if let Some(m) = self.menu.take() {
+            if let Some(t) = m.blink {
+                self.handle.remove(t);
+            }
             self.backend.close_menu(m.popup);
+            if let Some(i) = self.views.iter().position(|v| v.generation == m.generation) {
+                self.arm_autohide(i);
+            }
         }
     }
 
@@ -540,6 +605,13 @@ impl<B: Backend> App<B> {
             Action::DockZoom(z) => {
                 let v = &mut self.views[i];
                 position::save_dock_size(&v.widget.id, None, Some(z));
+                v.reload = true;
+                self.reload_marked();
+            }
+            Action::ToggleAutoHide => {
+                let v = &mut self.views[i];
+                let on = v.widget.dock.as_ref().is_some_and(|d| !d.autohide);
+                position::save_autohide(&v.widget.id, on);
                 v.reload = true;
                 self.reload_marked();
             }
@@ -610,6 +682,7 @@ impl<B: Backend> App<B> {
             anim_last: None,
             reload: false,
         });
+        self.arm_autohide(self.views.len() - 1);
     }
 
     fn spawn_jobs(&self, generation: u64, dir: &Path, jobs: Vec<Job>) {
@@ -769,6 +842,7 @@ impl<B: Backend> App<B> {
             v.anim_last = None;
             let v = &self.views[i];
             self.spawn_jobs(generation, &v.widget.dir, jobs);
+            self.arm_autohide(i);
         }
         self.sync_timers();
     }
