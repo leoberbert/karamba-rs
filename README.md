@@ -1,8 +1,9 @@
 # karamba-rs
 
-Reimplementação do **SuperKaramba** em Rust para **Wayland**. Lê os mesmos arquivos
-`.theme` / `.skz` do original (KDE 3/4) e desenha cada widget numa superfície
-`wlr-layer-shell`, com transparência real, sem Qt/GTK e sem X11.
+Reimplementação do **SuperKaramba** em Rust para **Wayland** e **X11**. Lê os mesmos
+arquivos `.theme` / `.skz` do original (KDE 3/4) e desenha cada widget numa superfície
+`wlr-layer-shell` (Wayland) ou numa janela dock (X11: XFCE, MATE, LXQt, Openbox...), com
+transparência real, sem Qt/GTK.
 
 - Binário único (~2 MB), uma thread de eventos, ~8 MB de RSS com o tema de exemplo.
 - Atualização guiada pelos `interval` dos sensores (timers alinhados entre si) e
@@ -18,9 +19,9 @@ cargo build --release
 cargo test
 ```
 
-O binário fica em `target/release/karamba-rs`. Não há dependência de `libwayland`
-(o cliente Wayland é Rust puro); em tempo de execução só é usado o `fc-match`
-(fontconfig) para resolver nomes de fonte.
+O binário fica em `target/release/karamba-rs`. Não há dependência de `libwayland` nem de
+`libX11`/`libxcb` (os dois clientes são Rust puro); em tempo de execução só é usado o
+`fc-match` (fontconfig) para resolver nomes de fonte.
 
 ### Pacote .deb
 
@@ -44,10 +45,11 @@ O pacote instala `/usr/bin/karamba-rs` e o tema de exemplo em
 | Opção | Efeito |
 |---|---|
 | `-t, --theme <TEMA>` | tema adicional (vários widgets no mesmo processo) |
+| `--backend auto\|wayland\|x11` | `auto` (padrão): Wayland se houver `WAYLAND_DISPLAY` e layer-shell, senão X11 |
 | `--locked` / `--unlocked` | força o widget fixo / arrastável, ignorando `LOCKED` |
-| `--layer background\|bottom\|top\|overlay` | camada do layer-shell (padrão `bottom`; `top` se o tema tem `ONTOP`) |
+| `--layer background\|bottom\|top\|overlay` | camada do layer-shell (padrão `bottom`; `top` se o tema tem `ONTOP`); no X11 `background`/`bottom` = abaixo das janelas, `top`/`overlay` = acima |
 | `--center` | centraliza o widget na borda (docks antigas feitas para 1024x768) |
-| `--output <NOME>` | monitor (ex.: `HDMI-A-1`, `eDP-1`) |
+| `--output <NOME>` | monitor (ex.: `HDMI-A-1`, `eDP-1`; no X11, o nome do monitor RandR) |
 | `--click-through` | todos os cliques passam para a área de trabalho |
 | `--no-watch` | desliga o hot-reload |
 
@@ -80,10 +82,28 @@ calculado para a resolução do autor. No karamba-rs:
 Docks com zoom de ícones, lista de tarefas ou bandeja do sistema dependiam de scripts
 Python e não funcionam.
 
-### Compositores
+### Wayland
 
 Precisa de `zwlr_layer_shell_v1`: niri, sway, Hyprland, KDE Plasma (KWin), labwc,
-Wayfire, river, COSMIC. GNOME (Mutter) não implementa esse protocolo.
+Wayfire, river, COSMIC. GNOME (Mutter) não implementa esse protocolo; nele o modo `auto`
+usa X11 pelo XWayland.
+
+### X11 (XFCE, MATE, LXQt, Openbox, Fluxbox, GNOME/KDE no Xorg)
+
+Cada widget é uma janela do tipo dock com as mesmas dicas que o SuperKaramba usava
+(`NET::Dock` + `NET::KeepBelow`): `_NET_WM_WINDOW_TYPE_DOCK`, `_NET_WM_STATE_BELOW`
+(ou `_ABOVE` com `ONTOP`), em todas as áreas de trabalho, fora da barra de tarefas e do
+paginador, sem foco de teclado. Barras (`BOTTOMBAR` etc.) publicam
+`_NET_WM_STRUT_PARTIAL` no monitor onde estão. Testado com xfwm4 e marco, com e sem
+compositor.
+
+- Com compositor (xfwm4, marco, picom, KWin): visual ARGB de 32 bits, transparência real.
+- Sem compositor: o fundo da área de trabalho (`_XROOTPMAP_ID`, publicado por xfdesktop,
+  caja, feh, nitrogen, hsetroot...) é copiado sob o widget — a pseudo-transparência do
+  SuperKaramba original. Sem esse fundo, as áreas transparentes ficam pretas.
+- O compositor é detectado na inicialização; ao ligar/desligar o compositor, reinicie o
+  karamba-rs.
+- Cliques fora das `CLICKAREA` de widgets travados passam para a área de trabalho (SHAPE).
 
 ## Compatibilidade com o formato `.theme`
 
@@ -94,9 +114,9 @@ esquisitices — por exemplo `value=""` exibe `""`.
 | Elemento | Estado |
 |---|---|
 | `KARAMBA` x y w h locked interval tempunit right left top bottom ontop | ✓ |
-| `topbar` `bottombar` `leftbar` `rightbar` | ✓ zona exclusiva do layer-shell |
+| `topbar` `bottombar` `leftbar` `rightbar` | ✓ zona exclusiva (Wayland) / `_NET_WM_STRUT_PARTIAL` (X11) |
 | `center` (extensão) | ✓ centraliza na borda (docks) |
-| `managed`, `onalldesktops` | sem efeito no layer-shell |
+| `managed`, `onalldesktops` | widgets ficam sempre em todas as áreas de trabalho; `managed` é ignorado |
 | `DEFAULTFONT`, `TEXT` (fonte, `fontsize` em pixels, cor, `align`, `shadow`, `bgcolor`) | ✓ |
 | `IMAGE` (PNG/JPEG, caminho vindo de sensor) | ✓ — `pathroll`/`tooltip` não |
 | `BAR` (imagem ladrilhada, `vertical`, animação de 1 px a cada 5 ms) | ✓ + extensão `color=` sem `path` |
@@ -137,7 +157,10 @@ src/
   sensors/           cpu, memory, disk, network, time (+uptime), hwmon, program (+textfile)
   widget.rs          estado em tempo de execução: meters, sensores, %named, cliques, animação
   render/            tiny-skia + ab_glyph (texto), imagens PNG/JPEG
-  wayland/           layer-shell, wl_shm, ponteiro, arrasto, posição salva
+  app.rs             laço de eventos comum: timers, sensores program, hot-reload, sinais, redesenho
+  wayland/           layer-shell, wl_shm, ponteiro, arrasto
+  x11/               janelas dock (x11rb), struts, ARGB ou pseudo-transparência, SHAPE
+  position.rs        posição salva (~/.config/karamba-rs/<tema>.rc)
   watch.rs           inotify para hot-reload
 examples/kurumin_classic.theme   monitor lateral de exemplo (+ imagens em kurumin_classic/)
 examples/kurumin_dock.theme      dock central inferior com lançadores (+ kurumin_dock/)

@@ -1,18 +1,22 @@
-//! karamba-rs: SuperKaramba themes on Wayland.
+//! karamba-rs: SuperKaramba themes on Wayland (wlr-layer-shell) and X11.
 
+mod app;
+mod position;
 mod render;
 mod sensors;
 mod theme;
 mod watch;
 mod wayland;
 mod widget;
+mod x11;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
-use smithay_client_toolkit::shell::wlr_layer::Layer;
+
+use app::Stacking;
 
 #[derive(Clone, Copy, ValueEnum)]
 enum LayerArg {
@@ -22,7 +26,15 @@ enum LayerArg {
     Overlay,
 }
 
-/// Runs SuperKaramba .theme/.skz widgets on Wayland compositors with wlr-layer-shell.
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum BackendArg {
+    /// Wayland with wlr-layer-shell when available, otherwise X11 (also through XWayland).
+    Auto,
+    Wayland,
+    X11,
+}
+
+/// Runs SuperKaramba .theme/.skz widgets on Wayland (wlr-layer-shell) and X11 desktops.
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
@@ -42,7 +54,12 @@ struct Cli {
     #[arg(long)]
     unlocked: bool,
 
-    /// Layer-shell layer (default: bottom, or top for ONTOP themes).
+    /// Display backend.
+    #[arg(long, value_enum, default_value = "auto")]
+    backend: BackendArg,
+
+    /// Stacking: layer-shell layer on Wayland; background/bottom keep X11 widgets below
+    /// windows, top/overlay above (default: bottom, or top for ONTOP themes).
     #[arg(long, value_enum)]
     layer: Option<LayerArg>,
 
@@ -51,7 +68,7 @@ struct Cli {
     #[arg(long)]
     center: bool,
 
-    /// Output (monitor) name, e.g. DP-1 or eDP-1.
+    /// Output (monitor) name, e.g. DP-1 or eDP-1 (RandR monitor name on X11).
     #[arg(long)]
     output: Option<String>,
 
@@ -140,7 +157,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    let opts = wayland::Options {
+    let opts = app::Options {
         locked: if cli.locked {
             Some(true)
         } else if cli.unlocked {
@@ -148,18 +165,34 @@ fn main() -> ExitCode {
         } else {
             None
         },
-        layer: cli.layer.map(|l| match l {
-            LayerArg::Background => Layer::Background,
-            LayerArg::Bottom => Layer::Bottom,
-            LayerArg::Top => Layer::Top,
-            LayerArg::Overlay => Layer::Overlay,
+        stacking: cli.layer.map(|l| match l {
+            LayerArg::Background => Stacking::Background,
+            LayerArg::Bottom => Stacking::Bottom,
+            LayerArg::Top => Stacking::Top,
+            LayerArg::Overlay => Stacking::Overlay,
         }),
         output: cli.output,
         center: cli.center,
         click_through: cli.click_through,
         watch: !cli.no_watch,
     };
-    match wayland::run(themes, opts) {
+    let has_env = |k| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    let result = match cli.backend {
+        BackendArg::Wayland => wayland::run(themes, opts),
+        BackendArg::X11 => x11::run(themes, opts),
+        BackendArg::Auto if has_env("WAYLAND_DISPLAY") => {
+            match wayland::run(themes.clone(), opts.clone()) {
+                // GNOME: no layer-shell, but XWayland still honours dock windows.
+                Err(e) if e.is::<wayland::NoLayerShell>() && has_env("DISPLAY") => {
+                    eprintln!("karamba-rs: {e}; using X11 through XWayland");
+                    x11::run(themes, opts)
+                }
+                r => r,
+            }
+        }
+        BackendArg::Auto => x11::run(themes, opts),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("karamba-rs: {e}");

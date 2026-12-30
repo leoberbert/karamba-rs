@@ -1,7 +1,9 @@
 //! Widget positions, stored like `~/.superkaramba/<theme>.rc` (`[theme] widgetPosX/Y`)
-//! under `$XDG_CONFIG_HOME/karamba-rs/`.
+//! under `$XDG_CONFIG_HOME/karamba-rs/`, relative to the top-left corner of the output.
 
 use std::path::PathBuf;
+
+use crate::widget::Widget;
 
 fn file(id: &str) -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
@@ -32,6 +34,15 @@ pub fn parse(text: &str) -> Option<(i32, i32)> {
 
 pub fn load(id: &str) -> Option<(i32, i32)> {
     parse(&std::fs::read_to_string(file(id)?).ok()?)
+}
+
+/// Position from a previous drag; bars always sit where the theme puts them.
+pub fn for_widget(widget: &Widget) -> Option<(i32, i32)> {
+    if widget.window.is_bar() {
+        None
+    } else {
+        load(&widget.id)
+    }
 }
 
 pub fn save(id: &str, x: i32, y: i32) {

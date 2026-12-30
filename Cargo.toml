@@ -3,11 +3,11 @@ name = "karamba-rs"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.86"
-description = "SuperKaramba-compatible desktop widgets for Wayland (wlr-layer-shell)"
+description = "SuperKaramba-compatible desktop widgets for Wayland (wlr-layer-shell) and X11"
 license = "GPL-2.0-or-later"
 readme = "README.md"
 repository = "https://github.com/leoberbert/karamba-rs"
-keywords = ["wayland", "superkaramba", "widgets", "desktop", "layer-shell"]
+keywords = ["wayland", "x11", "superkaramba", "widgets", "desktop"]
 categories = ["gui"]
 
 [dependencies]
@@ -19,6 +19,7 @@ ab_glyph = "0.2"
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 libc = "0.2"
 miniz_oxide = "0.8"
+x11rb = { version = "0.14.0", default-features = false, features = ["shape", "randr", "cursor", "resource_manager"] }
 
 [profile.release]
 opt-level = 3
@@ -35,7 +36,8 @@ priority = "optional"
 depends = "$auto, fontconfig"
 extended-description = """\
 Runs classic SuperKaramba .theme/.skz widgets natively on Wayland compositors \
-that implement wlr-layer-shell (sway, niri, Hyprland, KWin, labwc, Wayfire)."""
+that implement wlr-layer-shell (sway, niri, Hyprland, KWin, labwc, Wayfire) and on \
+X11 desktops (XFCE, MATE, LXQt, Openbox), with or without a compositing manager."""
 assets = [
     ["target/release/karamba-rs", "usr/bin/", "755"],
     ["examples/kurumin_classic.theme", "usr/share/karamba-rs/themes/", "644"],
