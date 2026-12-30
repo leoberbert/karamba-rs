@@ -112,8 +112,15 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
                 if lp.get_string("PATHROLL").is_some_and(|s| !s.is_empty()) {
                     p.warn(&line, "PATHROLL rollover images are not supported");
                 }
+                let zoom = lp
+                    .get_string("ZOOM")
+                    .and_then(|z| z.parse::<f32>().ok())
+                    .filter(|z| z.is_finite())
+                    .map_or(1.0, |z| z.max(1.0));
                 let m = meter(MeterKind::Image {
                     path: lp.get_string("PATH").unwrap_or_default(),
+                    zoom,
+                    tooltip: lp.get_string("TOOLTIP").filter(|t| !t.is_empty()),
                 });
                 p.push_meter(&lp, m);
             }
@@ -199,6 +206,7 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
     if !p.found_karamba {
         return Err(ParseError::NoKaramba);
     }
+    p.theme.default_text = p.default_text;
     Ok(p.theme)
 }
 

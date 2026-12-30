@@ -105,6 +105,10 @@ pub struct XWindow {
     backdrop: Vec<u32>,
     /// Frame converted to the server's pixel format.
     pixels: Vec<u8>,
+    /// Input shape (`None`: the whole window).
+    input: Option<Vec<Rectangle>>,
+    /// Bounding shape last sent (pseudo-transparency).
+    bounding: Vec<Rectangle>,
 }
 
 pub fn run(themes: Vec<PathBuf>, opts: Options) -> Result<(), Box<dyn Error>> {
@@ -302,7 +306,13 @@ impl X11 {
         let cfg = &widget.window;
         let size = (cfg.w.clamp(1, 32767) as u16, cfg.h.clamp(1, 32767) as u16);
         let monitor = self.monitor(opts.output.as_deref());
-        let g = geometry(cfg, monitor, self.root_size, position::for_widget(widget));
+        let g = geometry(
+            cfg,
+            monitor,
+            self.root_size,
+            position::for_widget(widget),
+            widget.reserve(),
+        );
         let c = &self.conn;
         let pixmap = c.generate_id()?;
         c.create_pixmap(self.depth, pixmap, self.root, size.0, size.1)?;
@@ -313,6 +323,7 @@ impl X11 {
             | EventMask::BUTTON_RELEASE
             | EventMask::POINTER_MOTION
             | EventMask::ENTER_WINDOW
+            | EventMask::LEAVE_WINDOW
             | EventMask::STRUCTURE_NOTIFY;
         // The window shows the frame pixmap as its background: the server repaints
         // exposed areas by itself.
@@ -445,40 +456,25 @@ impl X11 {
             drag: None,
             backdrop: Vec::new(),
             pixels: Vec::new(),
+            input: None,
+            bounding: Vec::new(),
         };
-        self.apply_input_shape(&win, widget, locked, opts)?;
+        self.apply_input_shape(&mut win, widget, locked, opts)?;
         self.fetch_backdrop(&mut win);
         Ok(win)
     }
 
-    /// Locked widgets only take clicks on their click areas; unlocked ones on their whole area.
+    /// See `Widget::input_rects`.
     fn apply_input_shape(
         &self,
-        win: &XWindow,
+        win: &mut XWindow,
         widget: &Widget,
         locked: bool,
         opts: &Options,
     ) -> Result<(), ConnectionError> {
-        if !self.has_shape {
-            return Ok(());
-        }
-        if !opts.click_through && !locked {
-            shape::mask(
-                &self.conn,
-                shape::SO::SET,
-                shape::SK::INPUT,
-                win.id,
-                0,
-                0,
-                x11rb::NONE,
-            )?;
-            return Ok(());
-        }
-        let rects: Vec<Rectangle> = if opts.click_through {
-            Vec::new()
-        } else {
-            widget
-                .click_rects()
+        win.input = widget.input_rects(locked, opts.click_through).map(|rects| {
+            rects
+                .into_iter()
                 .map(|(x, y, w, h)| Rectangle {
                     x: x as i16,
                     y: y as i16,
@@ -486,16 +482,60 @@ impl X11 {
                     height: h.max(0) as u16,
                 })
                 .collect()
+        });
+        if !self.has_shape {
+            return Ok(());
+        }
+        match &win.input {
+            None => shape::mask(
+                &self.conn,
+                shape::SO::SET,
+                shape::SK::INPUT,
+                win.id,
+                0,
+                0,
+                x11rb::NONE,
+            )?,
+            Some(rects) => self.conn.shape_rectangles(
+                shape::SO::SET,
+                shape::SK::INPUT,
+                ClipOrdering::UNSORTED,
+                win.id,
+                0,
+                0,
+                rects,
+            )?,
         };
+        Ok(())
+    }
+
+    /// Without a compositor, clips the window to the drawn pixels (plus its input areas,
+    /// which must stay hoverable), so windows below show through the transparent parts
+    /// instead of the copied desktop background.
+    fn apply_bounding_shape(
+        &self,
+        win: &mut XWindow,
+        canvas: &Pixmap,
+    ) -> Result<(), ConnectionError> {
+        if self.argb || !self.has_shape {
+            return Ok(());
+        }
+        let mut rects = opaque_rects(canvas.data(), canvas.width() as usize);
+        rects.extend(win.input.iter().flatten().copied());
+        let key = |r: &Rectangle| (r.x, r.y, r.width, r.height);
+        if rects.iter().map(key).eq(win.bounding.iter().map(key)) {
+            return Ok(());
+        }
         self.conn.shape_rectangles(
             shape::SO::SET,
-            shape::SK::INPUT,
+            shape::SK::BOUNDING,
             ClipOrdering::UNSORTED,
             win.id,
             0,
             0,
             &rects,
         )?;
+        win.bounding = rects;
         Ok(())
     }
 
@@ -618,6 +658,55 @@ impl X11 {
     }
 }
 
+/// Rectangles covering every pixel with alpha > 0: the spans of each row, with runs of
+/// identical rows merged.
+fn opaque_rects(rgba: &[u8], width: usize) -> Vec<Rectangle> {
+    let mut out = Vec::new();
+    if width == 0 {
+        return out;
+    }
+    let spans = |row: &[u8]| {
+        let mut v: Vec<(u16, u16)> = Vec::new();
+        let mut start = None;
+        for (x, p) in row.chunks_exact(4).enumerate() {
+            match (p[3] > 0, start) {
+                (true, None) => start = Some(x),
+                (false, Some(s)) => {
+                    v.push((s as u16, x as u16));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = start {
+            v.push((s as u16, width as u16));
+        }
+        v
+    };
+    let mut emit = |band: &[(u16, u16)], y0: usize, y1: usize| {
+        out.extend(band.iter().map(|&(x0, x1)| Rectangle {
+            x: x0 as i16,
+            y: y0 as i16,
+            width: x1 - x0,
+            height: (y1 - y0) as u16,
+        }));
+    };
+    let mut band: Vec<(u16, u16)> = Vec::new();
+    let mut band_start = 0;
+    let rows = rgba.chunks_exact(width * 4);
+    let height = rows.len();
+    for (y, row) in rows.enumerate() {
+        let s = spans(row);
+        if s != band {
+            emit(&band, band_start, y);
+            band = s;
+            band_start = y;
+        }
+    }
+    emit(&band, band_start, height);
+    out
+}
+
 /// tiny-skia premultiplied RGBA to 32-bit ZPixmap words: 0xAARRGGBB for an ARGB visual, or
 /// composited over `backdrop` (0x00RRGGBB) for an opaque one.
 fn convert(src: &[u8], backdrop: Option<&[u32]>, lsb_first: bool, dst: &mut Vec<u8>) {
@@ -679,6 +768,12 @@ impl Backend for X11 {
         }
     }
 
+    fn set_input(&mut self, win: &mut XWindow, widget: &Widget, locked: bool, opts: &Options) {
+        if let Err(e) = self.apply_input_shape(win, widget, locked, opts) {
+            eprintln!("karamba-rs: {}: {e}", widget.id);
+        }
+    }
+
     fn target(&self, win: &XWindow) -> Option<Target> {
         Some(Target {
             size: (win.size.0.into(), win.size.1.into()),
@@ -689,7 +784,10 @@ impl Backend for X11 {
     fn present(&mut self, win: &mut XWindow, canvas: &Pixmap, _animating: bool) -> bool {
         let backdrop = (!self.argb).then_some(win.backdrop.as_slice());
         convert(canvas.data(), backdrop, self.lsb_first, &mut win.pixels);
-        match self.put(win) {
+        match self
+            .apply_bounding_shape(win, canvas)
+            .and_then(|()| self.put(win))
+        {
             Ok(()) => true,
             Err(e) => {
                 eprintln!("karamba-rs: cannot draw: {e}");
@@ -760,7 +858,9 @@ fn pointer_motion(app: &mut App, e: &MotionNotifyEvent) {
             }
         }
         None => {
-            let c = app.cursor_at(i, e.event_x.into(), e.event_y.into());
+            let at = (e.event_x.into(), e.event_y.into());
+            app.hover(i, Some(at));
+            let c = app.cursor_at(i, at.0, at.1);
             app.backend.set_cursor(&mut app.views[i].win, c);
         }
     }
@@ -789,8 +889,17 @@ fn handle_event(app: &mut App, event: Event) {
         }
         Event::EnterNotify(e) => {
             if let Some(i) = view_of(app, e.event) {
-                let c = app.cursor_at(i, e.event_x.into(), e.event_y.into());
+                let at = (e.event_x.into(), e.event_y.into());
+                app.hover(i, Some(at));
+                let c = app.cursor_at(i, at.0, at.1);
                 app.backend.set_cursor(&mut app.views[i].win, c);
+            }
+        }
+        Event::LeaveNotify(e) => {
+            if let Some(i) = view_of(app, e.event) {
+                if app.views[i].win.drag.is_none() {
+                    app.hover(i, None);
+                }
             }
         }
         Event::ClientMessage(e)
@@ -869,6 +978,23 @@ mod tests {
         assert_eq!(out, [0, 0, 255, 255, 0, 128, 0, 128]);
         convert(&src, None, false, &mut out);
         assert_eq!(out, [255, 255, 0, 0, 128, 0, 128, 0]);
+    }
+
+    #[test]
+    fn shape_covers_drawn_pixels_with_merged_rows() {
+        // 4x3: rows 0 and 1 have pixels at x=1..3, row 2 at x=0 and x=3.
+        let a = |v: u8| [0, 0, 0, v];
+        let rows = [
+            [a(0), a(9), a(255), a(0)],
+            [a(0), a(1), a(1), a(0)],
+            [a(5), a(0), a(0), a(7)],
+        ];
+        let data: Vec<u8> = rows.iter().flatten().flatten().copied().collect();
+        let r: Vec<_> = opaque_rects(&data, 4)
+            .iter()
+            .map(|r| (r.x, r.y, r.width, r.height))
+            .collect();
+        assert_eq!(r, vec![(1, 0, 2, 2), (0, 2, 1, 1), (3, 2, 1, 1)]);
     }
 
     #[test]

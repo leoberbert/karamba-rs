@@ -115,6 +115,11 @@ pub enum MeterKind {
     },
     Image {
         path: String,
+        /// Extension `ZOOM=`: peak hover magnification. Images above 1 form the dock's
+        /// magnified row and are drawn at W x H (their own size without W/H) at rest.
+        zoom: f32,
+        /// `TOOLTIP=`: label shown above the icon while it is magnified.
+        tooltip: Option<String>,
     },
     Bar {
         path: String,
@@ -210,4 +215,6 @@ pub struct Theme {
     /// `THEME PATH=...` lines.
     pub subthemes: Vec<String>,
     pub warnings: Vec<String>,
+    /// Last DEFAULTFONT, also used for tooltips.
+    pub default_text: TextProps,
 }

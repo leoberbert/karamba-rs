@@ -6,7 +6,8 @@ Os ícones desta pasta vêm do tema de ícones Oxygen do KDE (era KDE 4):
   Arquivos: https://raw.githubusercontent.com/KDE/oxygen-icons/master/<caminho>
   Licença:  LGPL-3.0-or-later (GNU Lesser General Public License, versão 3 ou posterior)
 
-Cada ícone foi baixado na versão 128x128 e reduzido para 64x64 (filtro Lanczos).
+Cada ícone é a versão 128x128 original, sem alterações. O tema os desenha em 64x64 em
+repouso e até 115x115 quando aumentados pelo ZOOM.
 
 Arquivo         Ícone Oxygen original
 --------------  ---------------------------------------------------------------

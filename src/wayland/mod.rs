@@ -64,7 +64,8 @@ struct Placement {
     offset: (i32, i32),
 }
 
-fn placement(cfg: &WindowCfg, saved: Option<(i32, i32)>) -> Placement {
+/// `reserve` is the exclusive zone of bars (`Widget::reserve`).
+fn placement(cfg: &WindowCfg, saved: Option<(i32, i32)>, reserve: i32) -> Placement {
     let (w, h) = (cfg.w as u32, cfg.h as u32);
     let bar = |anchor, size, exclusive, offset| Placement {
         anchor,
@@ -76,22 +77,22 @@ fn placement(cfg: &WindowCfg, saved: Option<(i32, i32)>) -> Placement {
     // Centered docks: anchored to a single edge, so the compositor centers the surface
     // along it and still honours the exclusive zone.
     if cfg.center && cfg.is_bar() {
-        let (anchor, exclusive) = if cfg.topbar {
-            (Anchor::TOP, cfg.h)
+        let anchor = if cfg.topbar {
+            Anchor::TOP
         } else if cfg.bottombar {
-            (Anchor::BOTTOM, cfg.h)
+            Anchor::BOTTOM
         } else if cfg.leftbar {
-            (Anchor::LEFT, cfg.w)
+            Anchor::LEFT
         } else {
-            (Anchor::RIGHT, cfg.w)
+            Anchor::RIGHT
         };
-        return bar(anchor, (w, h), exclusive, (0, 0));
+        return bar(anchor, (w, h), reserve, (0, 0));
     }
     if cfg.topbar {
         return bar(
             Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
             (0, h),
-            cfg.h,
+            reserve,
             (cfg.x, 0),
         );
     }
@@ -99,7 +100,7 @@ fn placement(cfg: &WindowCfg, saved: Option<(i32, i32)>) -> Placement {
         return bar(
             Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
             (0, h),
-            cfg.h,
+            reserve,
             (cfg.x, 0),
         );
     }
@@ -107,7 +108,7 @@ fn placement(cfg: &WindowCfg, saved: Option<(i32, i32)>) -> Placement {
         return bar(
             Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM,
             (w, 0),
-            cfg.w,
+            reserve,
             (0, cfg.y),
         );
     }
@@ -115,7 +116,7 @@ fn placement(cfg: &WindowCfg, saved: Option<(i32, i32)>) -> Placement {
         return bar(
             Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
             (w, 0),
-            cfg.w,
+            reserve,
             (0, cfg.y),
         );
     }
@@ -228,7 +229,7 @@ impl Backend for Wayland {
                 widget.id
             );
         }
-        let place = placement(cfg, position::for_widget(widget));
+        let place = placement(cfg, position::for_widget(widget), widget.reserve());
         let output = opts.output.as_ref().and_then(|name| {
             let o = self
                 .outputs
@@ -268,7 +269,7 @@ impl Backend for Wayland {
 
     fn update(&mut self, s: &mut Surface, widget: &Widget, locked: bool, opts: &Options) {
         let cfg = &widget.window;
-        let place = placement(cfg, position::for_widget(widget));
+        let place = placement(cfg, position::for_widget(widget), widget.reserve());
         if place.size != s.placement.size {
             s.configured = false;
         }
@@ -276,6 +277,11 @@ impl Backend for Wayland {
         apply_placement(&s.layer, &place);
         s.placement = place;
         s.drag = None;
+        self.apply_input_region(s, widget, locked, opts);
+        s.layer.commit();
+    }
+
+    fn set_input(&mut self, s: &mut Surface, widget: &Widget, locked: bool, opts: &Options) {
         self.apply_input_region(s, widget, locked, opts);
         s.layer.commit();
     }
@@ -317,11 +323,11 @@ impl Backend for Wayland {
 }
 
 impl Wayland {
-    /// Locked widgets only take clicks on their click areas; unlocked ones on their whole area.
+    /// See `Widget::input_rects`; stretched bars never take input outside the widget.
     fn apply_input_region(&self, s: &Surface, widget: &Widget, locked: bool, opts: &Options) {
         let surface = s.layer.wl_surface();
-        let stretched = widget.window.is_bar();
-        if !opts.click_through && !locked && !stretched {
+        let rects = widget.input_rects(locked, opts.click_through);
+        if rects.is_none() && s.placement.offset == (0, 0) {
             surface.set_input_region(None);
             return;
         }
@@ -329,14 +335,9 @@ impl Wayland {
             return;
         };
         let (ox, oy) = s.placement.offset;
-        if !opts.click_through {
-            if locked {
-                for (x, y, w, h) in widget.click_rects() {
-                    region.add(ox + x, oy + y, w, h);
-                }
-            } else {
-                region.add(ox, oy, widget.window.w, widget.window.h);
-            }
+        let whole = [(0, 0, widget.window.w, widget.window.h)];
+        for &(x, y, w, h) in rects.as_deref().unwrap_or(&whole) {
+            region.add(ox + x, oy + y, w, h);
         }
         surface.set_input_region(Some(region.wl_region()));
     }
@@ -400,13 +401,18 @@ fn handle_pointer(app: &mut App, e: &PointerEvent) {
         PointerEventKind::Enter { serial } => {
             app.backend.pointer_serial = serial;
             app.backend.shape = None;
+            app.hover(i, Some((x, y)));
             let c = app.cursor_at(i, x, y);
             app.backend.set_cursor(c);
         }
-        PointerEventKind::Leave { .. } => app.views[i].win.drag = None,
+        PointerEventKind::Leave { .. } => {
+            app.views[i].win.drag = None;
+            app.hover(i, None);
+        }
         PointerEventKind::Motion { .. } => {
             let s = &mut app.views[i].win;
             let Some((px, py)) = s.drag else {
+                app.hover(i, Some((x, y)));
                 let c = app.cursor_at(i, x, y);
                 app.backend.set_cursor(c);
                 return;
@@ -666,41 +672,42 @@ mod tests {
 
     #[test]
     fn placement_from_karamba_line() {
-        let p = placement(&cfg(|_| {}), None);
+        let p = placement(&cfg(|_| {}), None, 100);
         assert_eq!(
             (p.anchor, p.margin, p.size),
             (Anchor::TOP | Anchor::LEFT, [20, 0, 0, 10], (200, 100))
         );
 
-        let p = placement(&cfg(|c| (c.right, c.bottom) = (true, true)), None);
+        let p = placement(&cfg(|c| (c.right, c.bottom) = (true, true)), None, 100);
         assert_eq!(
             (p.anchor, p.margin),
             (Anchor::BOTTOM | Anchor::RIGHT, [0; 4])
         );
 
         // A saved position wins over RIGHT/BOTTOM, as in the original.
-        let p = placement(&cfg(|c| c.right = true), Some((5, 6)));
+        let p = placement(&cfg(|c| c.right = true), Some((5, 6)), 100);
         assert_eq!(
             (p.anchor, p.margin),
             (Anchor::TOP | Anchor::LEFT, [6, 0, 0, 5])
         );
 
-        let p = placement(&cfg(|c| c.topbar = true), None);
+        let p = placement(&cfg(|c| c.topbar = true), None, 100);
         assert_eq!(p.anchor, Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
         assert_eq!((p.size, p.exclusive, p.offset), ((0, 100), 100, (10, 0)));
 
-        let p = placement(&cfg(|c| c.leftbar = true), None);
+        let p = placement(&cfg(|c| c.leftbar = true), None, 200);
         assert_eq!((p.size, p.exclusive, p.offset), ((200, 0), 200, (0, 20)));
 
-        // Centered dock: single-edge anchor keeps the exclusive zone and centers it.
-        let p = placement(&cfg(|c| (c.bottombar, c.center) = (true, true)), None);
+        // Centered dock: single-edge anchor keeps the exclusive zone and centers it; the
+        // room for magnified icons is not reserved.
+        let p = placement(&cfg(|c| (c.bottombar, c.center) = (true, true)), None, 68);
         assert_eq!(
             (p.anchor, p.size, p.exclusive, p.offset),
-            (Anchor::BOTTOM, (200, 100), 100, (0, 0))
+            (Anchor::BOTTOM, (200, 100), 68, (0, 0))
         );
-        let p = placement(&cfg(|c| (c.bottom, c.center) = (true, true)), None);
+        let p = placement(&cfg(|c| (c.bottom, c.center) = (true, true)), None, 100);
         assert_eq!((p.anchor, p.margin), (Anchor::BOTTOM, [0; 4]));
-        let p = placement(&cfg(|c| c.center = true), None);
+        let p = placement(&cfg(|c| c.center = true), None, 100);
         assert_eq!((p.anchor, p.margin), (Anchor::TOP, [20, 0, 0, 0]));
     }
 }

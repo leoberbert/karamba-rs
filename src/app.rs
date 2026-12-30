@@ -94,6 +94,8 @@ pub trait Backend: Sized + 'static {
     ) -> Result<Self::Window, String>;
     /// Applies a reloaded theme to an existing window.
     fn update(&mut self, win: &mut Self::Window, widget: &Widget, locked: bool, opts: &Options);
+    /// Applies `Widget::input_rects` after it changed (hovering a magnified row).
+    fn set_input(&mut self, win: &mut Self::Window, widget: &Widget, locked: bool, opts: &Options);
     /// Where to draw, or `None` while the window cannot take a frame.
     fn target(&self, win: &Self::Window) -> Option<Target>;
     /// Shows a rendered frame; `animating` asks for a frame callback. Returns success.
@@ -247,6 +249,8 @@ impl<B: Backend> App<B> {
         }
         self.sync_timers();
 
+        // A theme without sensors has nothing that wakes the loop on X11: draw first.
+        self.flush();
         event_loop.run(None, &mut self, Self::flush)?;
         program::kill_all(&self.running);
         Ok(())
@@ -274,6 +278,15 @@ impl<B: Backend> App<B> {
             false
         } else {
             !v.locked
+        }
+    }
+
+    /// Pointer moved over view `i` (widget coordinates) or left it (`None`).
+    pub fn hover(&mut self, i: usize, at: Option<(f64, f64)>) {
+        let v = &mut self.views[i];
+        if v.widget.hover(at) {
+            self.backend
+                .set_input(&mut v.win, &v.widget, v.locked, &self.opts);
         }
     }
 

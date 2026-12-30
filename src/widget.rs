@@ -11,6 +11,7 @@ use crate::render::image::ImageCache;
 use crate::sensors::Sensor;
 use crate::sensors::format::replace_all_ci;
 use crate::theme::{Binding, Color, Loaded, MeterKind, Source, TextProps, WindowCfg};
+use crate::zoom::{Edge, Item, RectF, ZoomRow};
 
 /// Milliseconds per pixel of the bar animation (`Bar::valueChanged`, 5 ms timer).
 const BAR_STEP_MS: f64 = 5.0;
@@ -24,6 +25,8 @@ pub enum State {
     Image {
         path: String,
         img: Option<Rc<Pixmap>>,
+        /// Part of the magnified row, drawn by it.
+        zoomed: bool,
     },
     Bar {
         img: Option<Rc<Pixmap>>,
@@ -48,6 +51,8 @@ pub enum State {
         value: String,
         onclick: String,
         preview: bool,
+        /// Magnified icon the area follows (index in the zoom row).
+        link: Option<usize>,
     },
 }
 
@@ -117,7 +122,7 @@ impl Meter {
                 *lines = new;
                 changed
             }
-            State::Image { path, img } => {
+            State::Image { path, img, .. } => {
                 let first = v.split('\n').next().unwrap_or("");
                 if path == first {
                     return false;
@@ -229,6 +234,11 @@ pub struct Widget {
     pub meters: Vec<Meter>,
     pub subthemes: Vec<String>,
     pub dirty: bool,
+    pub zoom: Option<ZoomRow>,
+    /// Rest-size copy of each zoom row icon, with the source it was made from.
+    pub zoom_rest: Vec<Option<(Rc<Pixmap>, Pixmap)>>,
+    /// DEFAULTFONT, for tooltips.
+    pub default_text: TextProps,
     slots: Vec<Slot>,
     images: ImageCache,
     anim_carry: f64,
@@ -258,6 +268,7 @@ impl Widget {
             })
             .collect();
         let mut meters = Vec::with_capacity(theme.meters.len());
+        let mut zoomed = Vec::new();
         for (i, def) in theme.meters.into_iter().enumerate() {
             let (mut w, mut h) = (def.w, def.h);
             let mut initial = None;
@@ -270,11 +281,19 @@ impl Widget {
                         rich,
                     }
                 }
-                MeterKind::Image { path } => {
+                MeterKind::Image {
+                    path,
+                    zoom,
+                    tooltip,
+                } => {
                     initial = Some(path);
+                    if zoom > 1.0 {
+                        zoomed.push((i, zoom, tooltip));
+                    }
                     State::Image {
                         path: String::new(),
                         img: None,
+                        zoomed: false,
                     }
                 }
                 MeterKind::Bar {
@@ -324,6 +343,7 @@ impl Widget {
                     value: String::new(),
                     onclick,
                     preview,
+                    link: None,
                 },
             };
             let mut m = Meter {
@@ -343,6 +363,16 @@ impl Widget {
             }
             meters.push(m);
         }
+        let zoom = zoom_row(&theme.window, &mut meters, zoomed);
+        let zoom_rest = zoom.iter().flat_map(ZoomRow::items).map(|it| {
+            let State::Image { img: Some(img), .. } = &meters[it.meter].state else {
+                return None;
+            };
+            let r = it.rest();
+            let copy = crate::render::image::resized(img, r.w as u32, r.h as u32)?;
+            Some((img.clone(), copy))
+        });
+        let zoom_rest = zoom_rest.collect();
         Self {
             id,
             file,
@@ -352,6 +382,9 @@ impl Widget {
             meters,
             subthemes: theme.subthemes,
             dirty: true,
+            zoom,
+            zoom_rest,
+            default_text: theme.default_text,
             slots,
             images,
             anim_carry: 0.0,
@@ -485,10 +518,18 @@ impl Widget {
         out
     }
 
+    /// Whether a clickarea is under (x, y); linked areas follow their magnified icon.
+    fn hit(&self, m: &Meter, x: f64, y: f64) -> bool {
+        match (&m.state, &self.zoom) {
+            (State::Click { link: Some(i), .. }, Some(z)) => z.contains(*i, x as f32, y as f32),
+            _ => m.contains(x, y),
+        }
+    }
+
     /// Command of the topmost clickarea under (x, y), widget coordinates.
     pub fn click_at(&self, x: f64, y: f64) -> Option<String> {
         self.meters.iter().rev().find_map(|m| match &m.state {
-            State::Click { value, onclick, .. } if m.contains(x, y) => {
+            State::Click { value, onclick, .. } if self.hit(m, x, y) => {
                 let cmd = self.replace_named(&replace_all_ci(onclick, "%v", value));
                 (!cmd.is_empty()).then_some(cmd)
             }
@@ -499,24 +540,70 @@ impl Widget {
     pub fn over_clickarea(&self, x: f64, y: f64) -> bool {
         self.meters
             .iter()
-            .any(|m| matches!(m.state, State::Click { .. }) && m.contains(x, y))
+            .any(|m| matches!(m.state, State::Click { .. }) && self.hit(m, x, y))
     }
 
-    pub fn click_rects(&self) -> impl Iterator<Item = (i32, i32, i32, i32)> + '_ {
-        self.meters
+    /// Areas taking pointer input, in widget coordinates; `None` for the whole widget.
+    /// Locked widgets only take clicks on their click areas and on the magnified row,
+    /// which grows while hovered so the pointer can follow the enlarged icons.
+    pub fn input_rects(
+        &self,
+        locked: bool,
+        click_through: bool,
+    ) -> Option<Vec<(i32, i32, i32, i32)>> {
+        if click_through {
+            return Some(Vec::new());
+        }
+        if !locked {
+            return None;
+        }
+        let mut rects: Vec<_> = self
+            .meters
             .iter()
             .filter(|m| matches!(m.state, State::Click { .. }))
             .map(|m| (m.x, m.y, m.w, m.h))
+            .collect();
+        if let Some(z) = &self.zoom {
+            rects.push(z.input_band().to_i32());
+        }
+        Some(rects)
+    }
+
+    /// Pointer at (x, y) or gone; returns whether the input area changed.
+    pub fn hover(&mut self, at: Option<(f64, f64)>) -> bool {
+        self.zoom
+            .as_mut()
+            .is_some_and(|z| z.hover(at.map(|(x, y)| (x as f32, y as f32))))
+    }
+
+    /// Depth a bar reserves from its screen edge: the whole widget, except the room left
+    /// for magnified icons.
+    pub fn reserve(&self) -> i32 {
+        let cfg = &self.window;
+        match &self.zoom {
+            Some(z) => z.reserve(),
+            None if cfg.leftbar || cfg.rightbar => cfg.w,
+            None => cfg.h,
+        }
     }
 
     pub fn animating(&self) -> bool {
-        self.meters
-            .iter()
-            .any(|m| matches!(m.state, State::Bar { shown, .. } if shown != m.bar_target()))
+        self.zoom.as_ref().is_some_and(ZoomRow::animating)
+            || self
+                .meters
+                .iter()
+                .any(|m| matches!(m.state, State::Bar { shown, .. } if shown != m.bar_target()))
     }
 
-    /// Moves animated bars by one pixel per 5 ms elapsed.
+    /// Moves animated bars by one pixel per 5 ms elapsed and eases magnified icons.
     pub fn advance(&mut self, elapsed_ms: f64) {
+        if self
+            .zoom
+            .as_mut()
+            .is_some_and(|z| z.advance(elapsed_ms as f32))
+        {
+            self.dirty = true;
+        }
         let total = elapsed_ms + self.anim_carry;
         let steps = (total / BAR_STEP_MS).floor();
         self.anim_carry = total - steps * BAR_STEP_MS;
@@ -536,6 +623,9 @@ impl Widget {
     }
 
     pub fn finish_animations(&mut self) {
+        if let Some(z) = &mut self.zoom {
+            z.settle();
+        }
         for i in 0..self.meters.len() {
             let target = self.meters[i].bar_target();
             if let State::Bar { shown, .. } = &mut self.meters[i].state {
@@ -543,6 +633,57 @@ impl Widget {
             }
         }
     }
+}
+
+/// Builds the magnified row from the loaded IMAGE meters with ZOOM > 1 and links every
+/// clickarea centred on one of them.
+fn zoom_row(
+    cfg: &WindowCfg,
+    meters: &mut [Meter],
+    zoomed: Vec<(usize, f32, Option<String>)>,
+) -> Option<ZoomRow> {
+    let items = zoomed
+        .into_iter()
+        .filter_map(|(i, zoom, tooltip)| {
+            let m = &meters[i];
+            let State::Image { img: Some(img), .. } = &m.state else {
+                return None;
+            };
+            let (w, h) = if m.w > 0 && m.h > 0 {
+                (m.w, m.h)
+            } else {
+                (img.width() as i32, img.height() as i32)
+            };
+            let rest = RectF {
+                x: m.x as f32,
+                y: m.y as f32,
+                w: w as f32,
+                h: h as f32,
+            };
+            Some(Item::new(i, rest, zoom, tooltip))
+        })
+        .collect();
+    let edge = if cfg.leftbar {
+        Edge::Left
+    } else if cfg.rightbar {
+        Edge::Right
+    } else if cfg.topbar {
+        Edge::Top
+    } else {
+        Edge::Bottom
+    };
+    let row = ZoomRow::new(items, edge, (cfg.w as f32, cfg.h as f32))?;
+    for (i, m) in meters.iter_mut().enumerate() {
+        let (cx, cy) = ((m.x + m.w / 2) as f32, (m.y + m.h / 2) as f32);
+        match &mut m.state {
+            State::Image { zoomed, .. } => *zoomed = row.items().iter().any(|it| it.meter == i),
+            State::Click { link, .. } => {
+                *link = row.items().iter().position(|it| it.rest().contains(cx, cy));
+            }
+            _ => {}
+        }
+    }
+    Some(row)
 }
 
 #[cfg(test)]
@@ -623,6 +764,74 @@ mod tests {
             }
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn zoom_row_magnifies_icons_and_moves_their_click_areas() {
+        let dir = std::env::temp_dir().join(format!("karamba-zoom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut icon = Pixmap::new(128, 128).unwrap();
+        icon.fill(tiny_skia::Color::WHITE);
+        std::fs::write(dir.join("i.png"), icon.encode_png().unwrap()).unwrap();
+        let text = "karamba w=300 h=150 bottombar=true locked=true\n\
+             image x=0 y=103 path=\"i.png\" w=300 h=22\n\
+             <group> x=10 y=82\n\
+             image path=\"i.png\" w=64 h=64 zoom=1.8 tooltip=\"Um\"\n\
+             clickarea w=64 h=64 onclick=\"one\"\n\
+             </group>\n\
+             image x=86 y=82 path=\"i.png\" w=64 h=64 zoom=1.8\n\
+             clickarea x=86 y=82 w=64 h=64 onclick=\"two\"\n\
+             clickarea x=200 y=0 w=10 h=10 onclick=\"other\"";
+        let mut w = Widget::new(Loaded {
+            id: "z".into(),
+            file: dir.join("z.theme"),
+            dir: dir.clone(),
+            source: Source::Dir(dir.clone()),
+            theme: parser::parse(text).unwrap(),
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let z = w.zoom.as_ref().unwrap();
+        assert_eq!(z.items().len(), 2);
+        assert_eq!(z.items()[0].tooltip.as_deref(), Some("Um"));
+        assert!(matches!(
+            w.meters[0].state,
+            State::Image { zoomed: false, .. }
+        ));
+        assert!(matches!(
+            w.meters[1].state,
+            State::Image { zoomed: true, .. }
+        ));
+        // The strip above the icons is left for magnification, not reserved.
+        assert_eq!(w.reserve(), 68);
+        assert_eq!(
+            w.input_rects(true, false).unwrap(),
+            vec![
+                (10, 82, 64, 64),
+                (86, 82, 64, 64),
+                (200, 0, 10, 10),
+                (10, 82, 140, 64)
+            ]
+        );
+        assert_eq!(w.input_rects(false, false), None);
+        assert_eq!(w.input_rects(true, true), Some(vec![]));
+
+        // Above the icons does not count until the row is hovered.
+        assert!(!w.hover(Some((42.0, 40.0))));
+        assert!(w.hover(Some((42.0, 120.0))));
+        assert!(w.animating());
+        w.finish_animations();
+        assert!(!w.animating());
+        // The hovered icon grew upwards: its click area follows it.
+        assert_eq!(w.click_at(42.0, 40.0).as_deref(), Some("one"));
+        let band = w.input_rects(true, false).unwrap()[3];
+        assert_eq!(band, (0, 30, 300, 116));
+        assert_eq!(w.click_at(205.0, 5.0).as_deref(), Some("other"));
+
+        assert!(w.hover(None));
+        w.finish_animations();
+        assert_eq!(w.click_at(42.0, 40.0), None);
+        assert_eq!(w.click_at(42.0, 100.0).as_deref(), Some("one"));
     }
 
     #[test]

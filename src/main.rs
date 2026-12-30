@@ -9,6 +9,7 @@ mod watch;
 mod wayland;
 mod widget;
 mod x11;
+mod zoom;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

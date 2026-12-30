@@ -4,13 +4,24 @@ pub mod image;
 pub mod text;
 
 use tiny_skia::{
-    FillRule, FilterQuality, Paint, PathBuilder, Pattern, Pixmap, Rect, SpreadMode, Stroke,
-    Transform,
+    FillRule, FilterQuality, Paint, Path, PathBuilder, Pattern, Pixmap, PixmapPaint, Rect,
+    SpreadMode, Stroke, Transform,
 };
 
 use crate::theme::{Align, Color};
 use crate::widget::{Meter, State, Widget};
+use crate::zoom::{Edge, RectF, ZoomRow};
 use text::{ClipRect, TextRenderer};
+
+const TOOLTIP_BG: Color = Color {
+    r: 20,
+    g: 20,
+    b: 20,
+    a: 190,
+};
+/// Padding around the label text and distance from the icon.
+const TOOLTIP_PAD: (f32, f32) = (8.0, 3.0);
+const TOOLTIP_GAP: f32 = 4.0;
 
 fn sk_color(c: Color) -> tiny_skia::Color {
     tiny_skia::Color::from_rgba8(c.r, c.g, c.b, c.a)
@@ -23,11 +34,19 @@ fn solid(c: Color, anti_alias: bool) -> Paint<'static> {
     p
 }
 
-/// Draws every visible meter in creation order, offset by (ox, oy).
+/// Draws every visible meter in creation order, offset by (ox, oy). The magnified row
+/// is drawn where its first icon is, and its tooltip last, above everything.
 pub fn draw_widget(w: &Widget, pm: &mut Pixmap, ox: i32, oy: i32, text: &mut TextRenderer) {
+    let mut row_drawn = false;
     for m in w.meters.iter().filter(|m| !m.hidden) {
         match &m.state {
             State::Text { lines, props, .. } => draw_text(m, lines, props, pm, ox, oy, text),
+            State::Image { zoomed: true, .. } => {
+                if let (Some(z), false) = (&w.zoom, row_drawn) {
+                    draw_zoom_row(w, z, pm, ox, oy);
+                    row_drawn = true;
+                }
+            }
             State::Image { img: Some(img), .. } => blit(pm, img, ox + m.x, oy + m.y),
             State::Image { img: None, .. } => {}
             State::Bar { .. } => draw_bar(m, pm, ox, oy),
@@ -54,6 +73,135 @@ pub fn draw_widget(w: &Widget, pm: &mut Pixmap, ox: i32, oy: i32, text: &mut Tex
             State::Click { .. } => {}
         }
     }
+    if let Some(z) = &w.zoom {
+        draw_tooltip(w, z, pm, ox, oy, text);
+    }
+}
+
+/// Icons at rest are copies scaled once; magnified ones are filtered bilinearly while
+/// they move and bicubically in the frame where they settle.
+fn draw_zoom_row(w: &Widget, z: &ZoomRow, pm: &mut Pixmap, ox: i32, oy: i32) {
+    let quality = if z.animating() {
+        FilterQuality::Bilinear
+    } else {
+        FilterQuality::Bicubic
+    };
+    for i in z.paint_order() {
+        let item = &z.items()[i];
+        let m = &w.meters[item.meter];
+        let (false, State::Image { img: Some(img), .. }) = (m.hidden, &m.state) else {
+            continue;
+        };
+        let r = z.rect(i);
+        let r = RectF {
+            x: r.x + ox as f32,
+            y: r.y + oy as f32,
+            ..r
+        };
+        match w.zoom_rest.get(i).and_then(Option::as_ref) {
+            Some((src, copy)) if item.scale() == 1.0 && std::rc::Rc::ptr_eq(src, img) => {
+                blit(pm, copy, r.x.round() as i32, r.y.round() as i32);
+            }
+            _ => draw_scaled(pm, img, r, quality),
+        }
+    }
+}
+
+/// Draws `img` stretched over `r`.
+fn draw_scaled(pm: &mut Pixmap, img: &Pixmap, r: RectF, quality: FilterQuality) {
+    let (sx, sy) = (r.w / img.width() as f32, r.h / img.height() as f32);
+    let paint = PixmapPaint {
+        quality,
+        ..PixmapPaint::default()
+    };
+    let t = Transform::from_row(sx, 0.0, 0.0, sy, r.x, r.y);
+    pm.draw_pixmap(0, 0, img.as_ref(), &paint, t, None);
+}
+
+fn rounded_rect(r: RectF, radius: f32) -> Option<Path> {
+    let k = radius.min(r.w / 2.0).min(r.h / 2.0);
+    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.w, r.y + r.h);
+    let mut pb = PathBuilder::new();
+    pb.move_to(x0 + k, y0);
+    pb.line_to(x1 - k, y0);
+    pb.quad_to(x1, y0, x1, y0 + k);
+    pb.line_to(x1, y1 - k);
+    pb.quad_to(x1, y1, x1 - k, y1);
+    pb.line_to(x0 + k, y1);
+    pb.quad_to(x0, y1, x0, y1 - k);
+    pb.line_to(x0, y0 + k);
+    pb.quad_to(x0, y0, x0 + k, y0);
+    pb.close();
+    pb.finish()
+}
+
+/// Label of the icon under the pointer, beside its magnified image on the side away
+/// from the screen edge, kept inside the widget.
+fn draw_tooltip(
+    w: &Widget,
+    z: &ZoomRow,
+    pm: &mut Pixmap,
+    ox: i32,
+    oy: i32,
+    text: &mut TextRenderer,
+) {
+    let Some(i) = z.focused() else { return };
+    let item = &z.items()[i];
+    let Some(label) = item.tooltip.as_deref() else {
+        return;
+    };
+    if item.scale() < 1.05 || w.meters[item.meter].hidden {
+        return;
+    }
+    let props = &w.default_text;
+    let Some(font) = text.font(&props.font, props.fixed_pitch) else {
+        return;
+    };
+    let px = if props.font_size > 0 {
+        props.font_size as f32
+    } else {
+        12.0
+    };
+    let (_, line_h) = text.line_metrics(&font, px);
+    let bw = text.width(&font, px, label) as f32 + 2.0 * TOOLTIP_PAD.0;
+    let bh = line_h as f32 + 2.0 * TOOLTIP_PAD.1;
+    let icon = z.rect(i);
+    let (cx, cy) = (icon.x + icon.w / 2.0, icon.y + icon.h / 2.0);
+    let (x, y) = match z.edge() {
+        Edge::Bottom => (cx - bw / 2.0, icon.y - TOOLTIP_GAP - bh),
+        Edge::Top => (cx - bw / 2.0, icon.y + icon.h + TOOLTIP_GAP),
+        Edge::Left => (icon.x + icon.w + TOOLTIP_GAP, cy - bh / 2.0),
+        Edge::Right => (icon.x - TOOLTIP_GAP - bw, cy - bh / 2.0),
+    };
+    let (ww, wh) = (w.window.w as f32, w.window.h as f32);
+    let x = x.min(ww - bw).max(0.0).round() + ox as f32;
+    let y = y.min(wh - bh).max(0.0).round() + oy as f32;
+    let bubble = RectF { x, y, w: bw, h: bh };
+    if let Some(path) = rounded_rect(bubble, bh / 2.0) {
+        pm.fill_path(
+            &path,
+            &solid(TOOLTIP_BG, true),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    let all = ClipRect {
+        x0: i32::MIN,
+        y0: i32::MIN,
+        x1: i32::MAX,
+        y1: i32::MAX,
+    };
+    text.draw(
+        pm,
+        &font,
+        px,
+        label,
+        (x + TOOLTIP_PAD.0) as i32,
+        (y + TOOLTIP_PAD.1) as i32,
+        Color::WHITE,
+        all,
+    );
 }
 
 /// `TextLabel::paint`: lines stacked by line height, aligned inside the meter box.

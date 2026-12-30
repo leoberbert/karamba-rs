@@ -25,6 +25,21 @@ pub fn decode(bytes: &[u8]) -> Option<Pixmap> {
     None
 }
 
+/// High-quality resize, done once for images drawn at a fixed size.
+pub fn resized(src: &Pixmap, w: u32, h: u32) -> Option<Pixmap> {
+    let mut out = Pixmap::new(w, h)?;
+    let paint = tiny_skia::PixmapPaint {
+        quality: tiny_skia::FilterQuality::Bicubic,
+        ..tiny_skia::PixmapPaint::default()
+    };
+    let t = tiny_skia::Transform::from_scale(
+        w as f32 / src.width() as f32,
+        h as f32 / src.height() as f32,
+    );
+    out.draw_pixmap(0, 0, src.as_ref(), &paint, t, None);
+    Some(out)
+}
+
 #[derive(Default)]
 pub struct ImageCache {
     images: HashMap<String, Option<Rc<Pixmap>>>,

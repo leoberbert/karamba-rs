@@ -73,14 +73,24 @@ calculado para a resolução do autor. No karamba-rs:
   linha de comando centraliza a dock na borda em qualquer resolução.
 - `ONTOP=true` coloca a dock na camada `top`, acima das janelas.
 - Os lançadores são `IMAGE` + `CLICKAREA onclick="..."`, como nos temas originais.
+- `ZOOM=1.8` no `IMAGE` (extensão) liga o aumento estilo Mac OS X ao passar o mouse:
+  o ícone sob o ponteiro chega a 1,8x, os vizinhos crescem menos e se afastam, e
+  tudo volta suavemente ao sair. `W`/`H` dão o tamanho em repouso (use imagens maiores,
+  ex. 128x128, para ficarem nítidas aumentadas) e `TOOLTIP="..."` mostra um rótulo
+  acima do ícone aumentado, na fonte do `DEFAULTFONT`. A `CLICKAREA` centrada num ícone
+  acompanha o ícone aumentado. O espaço acima dos ícones fica livre para o aumento e
+  não é reservado na tela (a zona exclusiva/strut cobre só a faixa dos ícones).
 
 ```sh
 ./target/release/karamba-rs examples/kurumin_dock.theme
 ./target/release/karamba-rs --center minha_dock_antiga.theme
 ```
 
-Docks com zoom de ícones, lista de tarefas ou bandeja do sistema dependiam de scripts
-Python e não funcionam.
+No original, o zoom das docks era feito por scripts Python; aqui ele é nativo (o
+algoritmo é o da dock do [Noctalia](https://github.com/noctalia-dev/noctalia), MIT:
+queda em cosseno² ao longo de 1,5 ícone, afastamento simétrico dos vizinhos e
+suavização independente da taxa de quadros). Lista de tarefas e bandeja do sistema
+continuam sem suporte.
 
 ### Wayland
 
@@ -100,7 +110,10 @@ compositor.
 - Com compositor (xfwm4, marco, picom, KWin): visual ARGB de 32 bits, transparência real.
 - Sem compositor: o fundo da área de trabalho (`_XROOTPMAP_ID`, publicado por xfdesktop,
   caja, feh, nitrogen, hsetroot...) é copiado sob o widget — a pseudo-transparência do
-  SuperKaramba original. Sem esse fundo, as áreas transparentes ficam pretas.
+  SuperKaramba original — e a janela é recortada (SHAPE) nos pixels desenhados, então
+  o que está por baixo aparece nas partes totalmente transparentes. Enquanto o mouse
+  está sobre uma dock com zoom, o espaço acima dos ícones mostra o fundo da área de
+  trabalho. Sem fundo publicado, as partes semitransparentes ficam sobre preto.
 - O compositor é detectado na inicialização; ao ligar/desligar o compositor, reinicie o
   karamba-rs.
 - Cliques fora das `CLICKAREA` de widgets travados passam para a área de trabalho (SHAPE).
@@ -118,7 +131,8 @@ esquisitices — por exemplo `value=""` exibe `""`.
 | `center` (extensão) | ✓ centraliza na borda (docks) |
 | `managed`, `onalldesktops` | widgets ficam sempre em todas as áreas de trabalho; `managed` é ignorado |
 | `DEFAULTFONT`, `TEXT` (fonte, `fontsize` em pixels, cor, `align`, `shadow`, `bgcolor`) | ✓ |
-| `IMAGE` (PNG/JPEG, caminho vindo de sensor) | ✓ — `pathroll`/`tooltip` não |
+| `IMAGE` (PNG/JPEG, caminho vindo de sensor) | ✓ — `pathroll` não; `tooltip` só com `zoom` |
+| `IMAGE zoom= w= h= tooltip=` (extensão) | ✓ aumento estilo Mac ao passar o mouse |
 | `BAR` (imagem ladrilhada, `vertical`, animação de 1 px a cada 5 ms) | ✓ + extensão `color=` sem `path` |
 | `GRAPH` (`points`, `min`, `max`, `plot`, `scroll`, `color`, `fillcolor`) | ✓ |
 | `CLICKAREA` (`onclick`, `%v`, `%named:`, `preview`) | ✓ |
@@ -158,6 +172,7 @@ src/
   widget.rs          estado em tempo de execução: meters, sensores, %named, cliques, animação
   render/            tiny-skia + ab_glyph (texto), imagens PNG/JPEG
   app.rs             laço de eventos comum: timers, sensores program, hot-reload, sinais, redesenho
+  zoom.rs            aumento dos ícones da dock (porte do algoritmo da dock do Noctalia)
   wayland/           layer-shell, wl_shm, ponteiro, arrasto
   x11/               janelas dock (x11rb), struts, ARGB ou pseudo-transparência, SHAPE
   position.rs        posição salva (~/.config/karamba-rs/<tema>.rc)
