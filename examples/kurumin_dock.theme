@@ -25,7 +25,7 @@ karamba x=128 y=608 w=768 h=160 bottombar=true center=true ontop=true locked=tru
 
 defaultfont font="DejaVu Sans" fontsize=12
 
-dock x=10 y=84 iconsize=64 spacing=12 zoom=1.8 panel=true panelcolor=24,25,33,215 panelradius=18 panelpad=10
+dock x=10 y=84 iconsize=64 spacing=12 zoom=1.5 panel=true panelcolor=24,25,33,215 panelradius=18 panelpad=10
 
 # Gerenciador de arquivos
 dockapp ids="org.gnome.Nautilus thunar caja-browser nemo pcmanfm pcmanfm-qt org.kde.dolphin com.system76.CosmicFiles"

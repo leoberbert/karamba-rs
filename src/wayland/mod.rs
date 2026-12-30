@@ -342,10 +342,12 @@ impl Backend for Wayland {
     ) -> Option<MenuPopup> {
         let xdg = self.xdg.as_ref()?;
         // The search needs the keyboard: a grabbing popup only gets keyboard focus when
-        // its layer surface may have it.
+        // its layer surface may have it. Exclusive (not on-demand) so the compositor
+        // hands it over without a click on the dock, committed before the popup exists.
         if keyboard {
             s.layer
-                .set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+                .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+            s.layer.commit();
         }
         let positioner = XdgPositioner::new(xdg).ok()?;
         let (ox, oy) = s.placement.offset;

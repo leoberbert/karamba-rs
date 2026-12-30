@@ -1,16 +1,16 @@
 //! Hover magnification for a row of IMAGE meters with `ZOOM=` (extension: SuperKaramba
 //! docks did this from Python scripts). Port of Noctalia's dock magnification
-//! (`src/shell/dock/dock_items.cpp`, MIT): squared-cosine falloff over 1.5 item pitches,
+//! (`src/shell/dock/dock_items.cpp`, MIT): squared-cosine falloff (wider than Noctalia's 1.5 item pitches, for a gentler wave),
 //! neighbours pushed apart symmetrically and kept inside the row, and frame-rate
 //! independent easing.
 
 use std::f32::consts::FRAC_PI_2;
 
 /// Fraction of the remaining distance covered per 60 Hz frame.
-const LERP: f32 = 0.28;
+const LERP: f32 = 0.2;
 const FRAME_MS: f32 = 1000.0 / 60.0;
 /// Falloff radius, in item pitches.
-const FALLOFF: f32 = 1.5;
+const FALLOFF: f32 = 2.3;
 const SCALE_EPS: f32 = 0.002;
 const OFFSET_EPS: f32 = 0.25;
 
@@ -450,9 +450,10 @@ mod tests {
     #[test]
     fn falloff_peaks_under_pointer_and_fades_within_reach() {
         assert_eq!(multiplier(100.0, 100.0, 76.0, 1.8), 1.8);
-        let half = multiplier(100.0 + 57.0, 100.0, 76.0, 1.8);
+        let reach = 76.0 * FALLOFF;
+        let half = multiplier(100.0 + reach / 2.0, 100.0, 76.0, 1.8);
         assert!((half - 1.4).abs() < 1e-3, "{half}");
-        assert_eq!(multiplier(100.0 + 114.0, 100.0, 76.0, 1.8), 1.0);
+        assert_eq!(multiplier(100.0 + reach, 100.0, 76.0, 1.8), 1.0);
         assert_eq!(multiplier(100.0, 100.0, 76.0, 0.5), 1.0);
     }
 

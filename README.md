@@ -90,7 +90,7 @@ calculado para a resolução do autor. No karamba-rs:
   `Terminal=true`.
 
   ```
-  dock x=10 y=84 iconsize=64 spacing=12 zoom=1.8 panel=true panelcolor=24,25,33,215 panelradius=18
+  dock x=10 y=84 iconsize=64 spacing=12 zoom=1.5 panel=true panelcolor=24,25,33,215 panelradius=18
   dockapp ids="org.gnome.Nautilus thunar caja-browser nemo pcmanfm"
   dockapp ids="firefox chromium google-chrome"
   ```
