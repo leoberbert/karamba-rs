@@ -31,6 +31,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use crate::app::{self, Backend, Cursor, Options, Stacking, Target};
+use crate::menu::Key;
 use crate::position;
 use crate::widget::Widget;
 use geometry::{Rect, geometry};
@@ -88,6 +89,9 @@ pub struct X11 {
     root_pixmap: Option<xproto::Pixmap>,
     /// Default, pointer, move.
     cursors: [xproto::Cursor; 3],
+    /// Core keyboard mapping (first keycode, keysyms per keycode, keysyms), fetched
+    /// the first time the picker takes the keyboard.
+    keymap: Option<(u8, usize, Vec<u32>)>,
 }
 
 pub struct XWindow {
@@ -218,6 +222,7 @@ impl X11 {
             has_shape,
             root_pixmap: None,
             cursors,
+            keymap: None,
             conn,
         };
         x.monitors = x.query_monitors();
@@ -755,6 +760,7 @@ pub struct XPopup {
     width: u16,
     mapped: bool,
     pixels: Vec<u8>,
+    keyboard: bool,
 }
 
 impl Backend for X11 {
@@ -798,7 +804,13 @@ impl Backend for X11 {
     }
 
     /// Opens at the pointer, flipped like a Qt menu when it would leave the monitor.
-    fn open_menu(&mut self, win: &XWindow, at: (f64, f64), size: (u32, u32)) -> Option<XPopup> {
+    fn open_menu(
+        &mut self,
+        win: &XWindow,
+        at: (f64, f64),
+        size: (u32, u32),
+        keyboard: bool,
+    ) -> Option<XPopup> {
         let (w, h) = (size.0 as i32, size.1 as i32);
         let m = win.monitor;
         let mut x = win.pos.0 + at.0 as i32;
@@ -850,6 +862,7 @@ impl Backend for X11 {
                 width: w as u16,
                 mapped: false,
                 pixels: Vec::new(),
+                keyboard,
             }),
             Err(e) => {
                 eprintln!("karamba-rs: cannot open the menu: {e}");
@@ -899,12 +912,33 @@ impl Backend for X11 {
                 self.cursors[0],
                 x11rb::CURRENT_TIME,
             );
+            if p.keyboard {
+                let _ = c.grab_keyboard(
+                    false,
+                    p.id,
+                    x11rb::CURRENT_TIME,
+                    xproto::GrabMode::ASYNC,
+                    xproto::GrabMode::ASYNC,
+                );
+                if self.keymap.is_none() {
+                    let setup = c.setup();
+                    let (min, max) = (setup.min_keycode, setup.max_keycode);
+                    self.keymap = c
+                        .get_keyboard_mapping(min, max - min + 1)
+                        .ok()
+                        .and_then(|r| r.reply().ok())
+                        .map(|r| (min, r.keysyms_per_keycode.max(1) as usize, r.keysyms));
+                }
+            }
         }
     }
 
     fn close_menu(&mut self, p: XPopup) {
         let c = &self.conn;
         let _ = c.ungrab_pointer(x11rb::CURRENT_TIME);
+        if p.keyboard {
+            let _ = c.ungrab_keyboard(x11rb::CURRENT_TIME);
+        }
         let _ = c.destroy_window(p.id);
         let _ = c.free_pixmap(p.pixmap);
         let _ = c.free_gc(p.gc);
@@ -1006,8 +1040,56 @@ fn pointer_motion(app: &mut App, e: &MotionNotifyEvent) {
     }
 }
 
+/// The picker's key for a press: the keysym of the keycode's plain or shifted column
+/// (Caps Lock shifts letters only). No dead keys or input methods on X11.
+fn menu_key(keymap: &(u8, usize, Vec<u32>), code: u8, state: xproto::KeyButMask) -> Option<Key> {
+    let (min, per, syms) = keymap;
+    let base = usize::from(code.checked_sub(*min)?) * per;
+    let sym = |col: usize| syms.get(base + col).copied().filter(|&s| s != 0);
+    let plain = sym(0)?;
+    let shift = state.contains(xproto::KeyButMask::SHIFT);
+    let caps = state.contains(xproto::KeyButMask::LOCK);
+    let as_char = |s: u32| match s {
+        0x20..=0x7e | 0xa0..=0xff => char::from_u32(s),
+        0x0100_0000.. => char::from_u32(s - 0x0100_0000),
+        _ => None,
+    };
+    let letter = as_char(plain).is_some_and(char::is_alphabetic);
+    let sym = if shift != (caps && letter) {
+        sym(1).unwrap_or(plain)
+    } else {
+        plain
+    };
+    Some(match sym {
+        0xff08 => Key::Backspace,
+        0xff0d | 0xff8d => Key::Enter,
+        0xff1b => Key::Escape,
+        0xff52 | 0xff97 => Key::Up,
+        0xff54 | 0xff99 => Key::Down,
+        s => {
+            let c = as_char(s)?;
+            // Caps Lock without a shifted column (rare layouts).
+            Key::Char(if caps && !shift && letter {
+                c.to_uppercase().next()?
+            } else {
+                c
+            })
+        }
+    })
+}
+
 fn handle_event(app: &mut App, event: Event) {
     match event {
+        Event::KeyPress(e) if app.menu_popup().is_some_and(|p| p.keyboard) => {
+            if let Some(k) = app
+                .backend
+                .keymap
+                .as_ref()
+                .and_then(|m| menu_key(m, e.detail, e.state))
+            {
+                app.menu_key(k);
+            }
+        }
         // While the menu is open the grab sends every press to it; 4/5 are the wheel.
         Event::ButtonPress(e) if app.menu_popup().is_some_and(|p| p.id == e.event) => {
             match e.detail {

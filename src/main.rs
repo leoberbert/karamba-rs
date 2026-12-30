@@ -24,6 +24,13 @@ use clap::{Parser, ValueEnum};
 
 use app::Stacking;
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum LangArg {
+    Pt,
+    En,
+    Auto,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum LayerArg {
     Background,
@@ -59,6 +66,10 @@ struct Cli {
     /// Allow dragging widgets with the left button, ignoring LOCKED=true.
     #[arg(long)]
     unlocked: bool,
+
+    /// Language of the menus: pt (default), en, or auto to follow the locale.
+    #[arg(long, value_enum, default_value = "pt")]
+    lang: LangArg,
 
     /// Display backend.
     #[arg(long, value_enum, default_value = "auto")]
@@ -163,6 +174,11 @@ fn main() -> ExitCode {
             }
         };
     }
+    menu::set_language(match cli.lang {
+        LangArg::Pt => Some(true),
+        LangArg::En => Some(false),
+        LangArg::Auto => None,
+    });
     let opts = app::Options {
         locked: if cli.locked {
             Some(true)

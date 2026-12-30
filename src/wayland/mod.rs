@@ -10,7 +10,7 @@ use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Fra
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
-use smithay_client_toolkit::reexports::client::protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
+use smithay_client_toolkit::reexports::client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
 use smithay_client_toolkit::reexports::client::{Connection, QueueHandle};
 use smithay_client_toolkit::reexports::protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
     Shape, WpCursorShapeDeviceV1,
@@ -18,6 +18,7 @@ use smithay_client_toolkit::reexports::protocols::wp::cursor_shape::v1::client::
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::pointer::cursor_shape::CursorShapeManager;
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner;
 use smithay_client_toolkit::shell::WaylandSurface;
@@ -34,6 +35,7 @@ use smithay_client_toolkit::{delegate_registry, registry_handlers};
 use tiny_skia::Pixmap;
 
 use crate::app::{self, Backend, Cursor, Options, Stacking, Target};
+use crate::menu::Key;
 use crate::position;
 use crate::render;
 use crate::theme::WindowCfg;
@@ -187,6 +189,7 @@ pub struct Wayland {
     qh: QueueHandle<App>,
     seat: Option<wl_seat::WlSeat>,
     pointer: Option<wl_pointer::WlPointer>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
     shape_device: Option<WpCursorShapeDeviceV1>,
     pointer_serial: u32,
     /// Serial of the last button press, for the menu's grab.
@@ -214,6 +217,8 @@ pub struct MenuPopup {
     pool: SlotPool,
     size: (u32, u32),
     configured: bool,
+    /// Layer surface given keyboard interactivity while the picker is open.
+    keyboard: Option<LayerSurface>,
 }
 
 pub fn run(themes: Vec<PathBuf>, opts: Options) -> Result<(), Box<dyn Error>> {
@@ -238,6 +243,7 @@ pub fn run(themes: Vec<PathBuf>, opts: Options) -> Result<(), Box<dyn Error>> {
         qh,
         seat: None,
         pointer: None,
+        keyboard: None,
         shape_device: None,
         pointer_serial: 0,
         press_serial: 0,
@@ -327,8 +333,20 @@ impl Backend for Wayland {
 
     /// An xdg_popup of the layer surface, with an explicit grab: a click elsewhere makes
     /// the compositor dismiss it.
-    fn open_menu(&mut self, s: &Surface, at: (f64, f64), size: (u32, u32)) -> Option<MenuPopup> {
+    fn open_menu(
+        &mut self,
+        s: &Surface,
+        at: (f64, f64),
+        size: (u32, u32),
+        keyboard: bool,
+    ) -> Option<MenuPopup> {
         let xdg = self.xdg.as_ref()?;
+        // The search needs the keyboard: a grabbing popup only gets keyboard focus when
+        // its layer surface may have it.
+        if keyboard {
+            s.layer
+                .set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        }
         let positioner = XdgPositioner::new(xdg).ok()?;
         let (ox, oy) = s.placement.offset;
         positioner.set_size(size.0 as i32, size.1 as i32);
@@ -354,6 +372,7 @@ impl Backend for Wayland {
             pool,
             size,
             configured: false,
+            keyboard: keyboard.then(|| s.layer.clone()),
         })
     }
 
@@ -374,7 +393,12 @@ impl Backend for Wayland {
         }
     }
 
-    fn close_menu(&mut self, _popup: MenuPopup) {}
+    fn close_menu(&mut self, popup: MenuPopup) {
+        if let Some(layer) = popup.keyboard {
+            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            layer.commit();
+        }
+    }
 
     fn target(&self, s: &Surface) -> Option<Target> {
         s.configured.then_some(Target {
@@ -732,8 +756,11 @@ impl SeatHandler for App {
             if let Ok(p) = b.seats.get_pointer(qh, &seat) {
                 b.shape_device = b.cursor_shape.as_ref().map(|m| m.get_shape_device(&p, qh));
                 b.pointer = Some(p);
-                b.seat = Some(seat);
+                b.seat = Some(seat.clone());
             }
+        }
+        if cap == Capability::Keyboard && b.keyboard.is_none() {
+            b.keyboard = b.seats.get_keyboard(qh, &seat, None).ok();
         }
     }
 
@@ -752,6 +779,11 @@ impl SeatHandler for App {
                 p.release();
             }
         }
+        if cap == Capability::Keyboard {
+            if let Some(k) = self.backend.keyboard.take() {
+                k.release();
+            }
+        }
     }
 
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
@@ -768,6 +800,96 @@ impl PointerHandler for App {
         for e in events {
             handle_pointer(self, e);
         }
+    }
+}
+
+/// Keys for the picker's search; text comes already composed by xkbcommon.
+fn menu_key(e: &KeyEvent) -> Option<Key> {
+    Some(match e.keysym {
+        Keysym::BackSpace => Key::Backspace,
+        Keysym::Return | Keysym::KP_Enter => Key::Enter,
+        Keysym::Escape => Key::Escape,
+        Keysym::Up | Keysym::KP_Up => Key::Up,
+        Keysym::Down | Keysym::KP_Down => Key::Down,
+        _ => Key::Char(
+            e.utf8
+                .as_deref()?
+                .chars()
+                .next()
+                .filter(|c| !c.is_control())?,
+        ),
+    })
+}
+
+impl KeyboardHandler for App {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+    }
+
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+    }
+
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        e: KeyEvent,
+    ) {
+        if let Some(k) = menu_key(&e) {
+            self.menu_key(k);
+        }
+    }
+
+    fn repeat_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        e: KeyEvent,
+    ) {
+        if let Some(k) = menu_key(&e) {
+            self.menu_key(k);
+        }
+    }
+
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
     }
 }
 

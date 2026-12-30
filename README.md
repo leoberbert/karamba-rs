@@ -47,6 +47,7 @@ O pacote instala `/usr/bin/karamba-rs` e o tema de exemplo em
 | `-t, --theme <TEMA>` | tema adicional (vários widgets no mesmo processo) |
 | `--backend auto\|wayland\|x11` | `auto` (padrão): Wayland se houver `WAYLAND_DISPLAY` e layer-shell, senão X11 |
 | `--locked` / `--unlocked` | força o widget fixo / arrastável, ignorando `LOCKED` |
+| `--lang pt\|en\|auto` | idioma dos menus (padrão `pt`; `auto` segue o `LANG`) |
 | `--layer background\|bottom\|top\|overlay` | camada do layer-shell (padrão `bottom`; `top` se o tema tem `ONTOP`); no X11 `background`/`bottom` = abaixo das janelas, `top`/`overlay` = acima |
 | `--center` | centraliza o widget na borda (docks antigas feitas para 1024x768) |
 | `--output <NOME>` | monitor (ex.: `HDMI-A-1`, `eDP-1`; no X11, o nome do monitor RandR) |
@@ -100,7 +101,8 @@ calculado para a resolução do autor. No karamba-rs:
   sem a extensão, ou o nome do programa). Slots sem nenhum candidato somem e a largura
   da dock acompanha a quantidade de ícones.
 - Editar a dock pelo botão direito: **Adicionar aplicativo…** abre a lista de todos os
-  aplicativos instalados por categoria (roda do mouse rola), e sobre um ícone: **Remover**,
+  aplicativos instalados por categoria (roda do mouse rola; digite para buscar pelo nome,
+  ↑/↓ escolhe, Enter adiciona, Esc limpa a busca/fecha), e sobre um ícone: **Remover**,
   **Mover para a esquerda/direita**. A lista fica em `~/.config/karamba-rs/<tema>.dock`
   (um ID por linha, editável à mão) e substitui os `DOCKAPP`; apague o arquivo para
   voltar à lista do tema.

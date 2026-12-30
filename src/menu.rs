@@ -29,6 +29,29 @@ pub enum Action {
     DockAdd(String),
 }
 
+static PORTUGUESE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Interface language: Portuguese unless `--lang` chose otherwise (`None` follows the
+/// locale, like the `time` sensor's day and month names).
+pub fn set_language(portuguese: Option<bool>) {
+    let _ = PORTUGUESE.set(portuguese.unwrap_or_else(crate::sensors::time::portuguese));
+}
+
+pub fn portuguese() -> bool {
+    *PORTUGUESE.get_or_init(|| true)
+}
+
+/// Keys the popups understand.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Key {
+    Char(char),
+    Backspace,
+    Enter,
+    Escape,
+    Up,
+    Down,
+}
+
 /// Outcome of a click on a popup.
 #[derive(Debug, PartialEq)]
 pub enum Press {
@@ -193,7 +216,7 @@ impl Menu {
         dock: Option<DockEntries>,
         text: &mut TextRenderer,
     ) -> Self {
-        let pt = crate::sensors::time::portuguese();
+        let pt = portuguese();
         let tr = |en: &str, pt_: &str| if pt { pt_.to_string() } else { en.to_string() };
         let icons = Icons::new();
         let entry = |label, action, icon: &str, enabled, separator_before| Entry {
@@ -321,6 +344,11 @@ impl Menu {
 
     pub fn action(&self, i: usize) -> Action {
         self.entries[i].action.clone()
+    }
+
+    /// Escape closes the menu; other keys do nothing.
+    pub fn key(&self, key: &Key) -> Option<Press> {
+        (*key == Key::Escape).then_some(Press::Close(None))
     }
 
     pub fn press(&self, x: f64, y: f64) -> Press {

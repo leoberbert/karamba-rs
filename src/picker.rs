@@ -8,7 +8,7 @@ use tiny_skia::Pixmap;
 use crate::apps::App;
 use crate::icons::Icons;
 use crate::menu::style::*;
-use crate::menu::{ALL, Action, Press, fill_round, icon, panel};
+use crate::menu::{ALL, Action, Key, Press, fill_round, icon, panel};
 use crate::render::text::{ClipRect, TextRenderer};
 use crate::theme::Color;
 use crate::zoom::RectF;
@@ -56,6 +56,10 @@ pub struct Picker {
     scroll: usize,
     hovered: Option<Hit>,
     portuguese: bool,
+    /// Search text; matches names and desktop IDs anywhere, ignoring case.
+    query: String,
+    /// Row Enter adds (index into `shown`), moved with the arrow keys.
+    selected: usize,
     icons: Icons,
     cache: HashMap<String, Option<Pixmap>>,
 }
@@ -77,7 +81,9 @@ impl Picker {
             category: 0,
             scroll: 0,
             hovered: None,
-            portuguese: crate::sensors::time::portuguese(),
+            portuguese: crate::menu::portuguese(),
+            query: String::new(),
+            selected: 0,
             icons: Icons::new(),
             cache: HashMap::new(),
         };
@@ -87,17 +93,66 @@ impl Picker {
 
     fn select(&mut self, category: usize) {
         self.category = category;
+        self.refilter();
+    }
+
+    fn refilter(&mut self) {
         self.scroll = 0;
-        let cats = CATEGORIES[category].2;
+        self.selected = 0;
+        let cats = CATEGORIES[self.category].2;
+        let q = self.query.to_lowercase();
         self.shown = (0..self.apps.len())
             .filter(|&i| {
-                cats.is_empty()
-                    || self.apps[i]
-                        .categories
-                        .iter()
-                        .any(|c| cats.contains(&c.as_str()))
+                let a = &self.apps[i];
+                (cats.is_empty() || a.categories.iter().any(|c| cats.contains(&c.as_str())))
+                    && (q.is_empty()
+                        || a.name.to_lowercase().contains(&q)
+                        || a.id.to_lowercase().contains(&q))
             })
             .collect();
+    }
+
+    /// Typing searches (in every category); arrows choose, Enter adds, Escape clears the
+    /// search or closes. `None` for keys that change nothing.
+    pub fn key(&mut self, key: &Key) -> Option<Press> {
+        match key {
+            Key::Char(c) if !c.is_control() => {
+                if self.query.is_empty() {
+                    self.category = 0;
+                }
+                self.query.push(*c);
+                self.refilter();
+            }
+            Key::Char(_) => return None,
+            Key::Backspace => {
+                self.query.pop()?;
+                self.refilter();
+            }
+            Key::Escape if self.query.is_empty() => return Some(Press::Close(None)),
+            Key::Escape => {
+                self.query.clear();
+                self.refilter();
+            }
+            Key::Enter => {
+                let i = *self.shown.get(self.selected)?;
+                return Some(Press::Close(Some(Action::DockAdd(self.apps[i].id.clone()))));
+            }
+            Key::Up | Key::Down => {
+                let last = self.shown.len().checked_sub(1)?;
+                self.selected = if *key == Key::Up {
+                    self.selected.saturating_sub(1)
+                } else {
+                    (self.selected + 1).min(last)
+                };
+                let visible = rows_visible();
+                if self.selected < self.scroll {
+                    self.scroll = self.selected;
+                } else if self.selected >= self.scroll + visible {
+                    self.scroll = self.selected + 1 - visible;
+                }
+            }
+        }
+        Some(Press::Stay)
     }
 
     fn hit(&self, x: f64, y: f64) -> Option<Hit> {
@@ -160,21 +215,35 @@ impl Picker {
         };
         let (_, line_h) = text.line_metrics(&font, FONT_PX);
         let middle = |top: f32, height: f32| (top + (height - line_h as f32) / 2.0).round() as i32;
-        let title = if self.portuguese {
-            "Adicionar aplicativo à dock"
-        } else {
-            "Add Application to Dock"
+        // Search field.
+        let field = RectF {
+            x: PAD,
+            y: PAD,
+            w: w - 2.0 * PAD,
+            h: TITLE_H - PAD - 6.0,
         };
-        text.draw(
-            pm,
-            &font,
-            FONT_PX + 1.5,
-            title,
-            16,
-            middle(0.0, TITLE_H),
-            TEXT,
-            ALL,
-        );
+        fill_round(pm, field, ROW_RADIUS + 2.0, HOVER);
+        let text_x = (PAD + 14.0) as i32;
+        let text_y = middle(field.y, field.h);
+        if self.query.is_empty() {
+            let hint = if self.portuguese {
+                "Digite para buscar um aplicativo…"
+            } else {
+                "Type to search applications…"
+            };
+            text.draw(pm, &font, FONT_PX, hint, text_x, text_y, MUTED, ALL);
+        } else {
+            text.draw(pm, &font, FONT_PX, &self.query, text_x, text_y, TEXT, ALL);
+        }
+        // Caret after the text.
+        let caret_x = text_x as f32 + text.width(&font, FONT_PX, &self.query) as f32 + 1.0;
+        let caret = RectF {
+            x: caret_x,
+            y: text_y as f32,
+            w: 1.5,
+            h: line_h as f32,
+        };
+        fill_round(pm, caret, 0.0, ACCENT);
 
         for (i, (en, pt, _)) in CATEGORIES.iter().enumerate() {
             let top = TITLE_H + i as f32 * ROW_H;
@@ -234,14 +303,18 @@ impl Picker {
                 break;
             };
             let top = TITLE_H + row as f32 * ROW_H;
+            let r = RectF {
+                x: CAT_W + 2.0,
+                y: top + 2.0,
+                w: w - CAT_W - 20.0,
+                h: ROW_H - 4.0,
+            };
+            // The pointer's row in the accent colour; the keyboard's (what Enter adds)
+            // softly while searching.
             if self.hovered == Some(Hit::Row(row)) {
-                let r = RectF {
-                    x: CAT_W + 2.0,
-                    y: top + 2.0,
-                    w: w - CAT_W - 20.0,
-                    h: ROW_H - 4.0,
-                };
                 fill_round(pm, r, ROW_RADIUS, ACCENT);
+            } else if self.scroll + row == self.selected && !self.query.is_empty() {
+                fill_round(pm, r, ROW_RADIUS, HOVER);
             }
             let app = &self.apps[i];
             let icons = &self.icons;
@@ -339,5 +412,38 @@ mod tests {
         assert_eq!(p.scroll, 31 - rows_visible());
         assert!(!p.scroll(1));
         assert_eq!(p.press(-1.0, 10.0), Press::Close(None));
+    }
+
+    #[test]
+    fn typing_searches_all_categories_and_enter_adds_the_chosen_row() {
+        let mut apps = vec![
+            app("org.mozilla.firefox.desktop", &["Network"]),
+            app("org.gnome.Firefox-Dev.desktop", &["Development"]),
+            app("kitty.desktop", &["System"]),
+        ];
+        apps[0].name = "Firefox".into();
+        let mut p = Picker::new(apps, &[]);
+        p.select(7); // System: typing must search everything.
+        for c in "FIRE".chars() {
+            assert_eq!(p.key(&Key::Char(c)), Some(Press::Stay));
+        }
+        assert_eq!(p.category, 0);
+        assert_eq!(p.shown.len(), 2);
+        p.key(&Key::Down);
+        p.key(&Key::Down); // stays on the last match
+        assert_eq!(
+            p.key(&Key::Enter),
+            Some(Press::Close(Some(Action::DockAdd(
+                "org.gnome.Firefox-Dev.desktop".into()
+            ))))
+        );
+        // Escape clears the search first, then closes.
+        p.key(&Key::Char('x'));
+        assert!(p.shown.is_empty());
+        assert_eq!(p.key(&Key::Enter), None);
+        assert_eq!(p.key(&Key::Escape), Some(Press::Stay));
+        assert_eq!(p.shown.len(), 3);
+        assert_eq!(p.key(&Key::Backspace), None);
+        assert_eq!(p.key(&Key::Escape), Some(Press::Close(None)));
     }
 }

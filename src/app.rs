@@ -13,7 +13,7 @@ use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken};
 use tiny_skia::Pixmap;
 
-use crate::menu::{Action, DockEntries, Menu, Press};
+use crate::menu::{Action, DockEntries, Key, Menu, Press};
 use crate::picker::Picker;
 use crate::position;
 use crate::render::{self, text::TextRenderer};
@@ -106,12 +106,14 @@ pub trait Backend: Sized + 'static {
     fn set_input(&mut self, win: &mut Self::Window, widget: &Widget, opts: &Options);
     /// Destroys the window of a closed theme.
     fn close(&mut self, _win: Self::Window) {}
-    /// Opens a menu of `size` at `at` (widget coordinates) and takes the pointer.
+    /// Opens a menu of `size` at `at` (widget coordinates) and takes the pointer, and the
+    /// keyboard too when `keyboard` (the picker's search).
     fn open_menu(
         &mut self,
         win: &Self::Window,
         at: (f64, f64),
         size: (u32, u32),
+        keyboard: bool,
     ) -> Option<Self::Popup>;
     /// Whether the menu can be drawn (Wayland waits for its configure).
     fn menu_ready(&self, popup: &Self::Popup) -> bool;
@@ -163,6 +165,13 @@ impl Content {
         match self {
             Content::Menu(m) => m.press(x, y),
             Content::Picker(p) => p.press(x, y),
+        }
+    }
+
+    fn key(&mut self, key: &Key) -> Option<Press> {
+        match self {
+            Content::Menu(m) => m.key(key),
+            Content::Picker(p) => p.key(key),
         }
     }
 
@@ -397,7 +406,8 @@ impl<B: Backend> App<B> {
 
     fn open_popup(&mut self, i: usize, at: (f64, f64), content: Content) {
         let v = &self.views[i];
-        if let Some(popup) = self.backend.open_menu(&v.win, at, content.size()) {
+        let keyboard = matches!(content, Content::Picker(_));
+        if let Some(popup) = self.backend.open_menu(&v.win, at, content.size(), keyboard) {
             self.menu = Some(OpenMenu {
                 generation: v.generation,
                 at,
@@ -424,11 +434,25 @@ impl<B: Backend> App<B> {
         }
     }
 
+    /// A key while the menu is open.
+    pub fn menu_key(&mut self, key: Key) {
+        let Some(m) = &mut self.menu else { return };
+        if let Some(press) = m.content.key(&key) {
+            self.menu_result(press);
+        }
+    }
+
     /// A press while the menu is open: runs the entry under it and closes the menu, or
     /// keeps it open (picker categories, separators).
     pub fn menu_press(&mut self, at: (f64, f64)) {
         let Some(m) = &mut self.menu else { return };
-        match m.content.press(at.0, at.1) {
+        let press = m.content.press(at.0, at.1);
+        self.menu_result(press);
+    }
+
+    fn menu_result(&mut self, press: Press) {
+        let Some(m) = &mut self.menu else { return };
+        match press {
             Press::Stay => m.dirty = true,
             Press::Close(action) => {
                 let (generation, opened_at) = (m.generation, m.at);

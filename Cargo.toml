@@ -11,7 +11,7 @@ keywords = ["wayland", "x11", "superkaramba", "widgets", "desktop"]
 categories = ["gui"]
 
 [dependencies]
-smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 calloop = { version = "0.14", features = ["signals"] }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
 zune-jpeg = "0.5"
