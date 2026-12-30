@@ -1,0 +1,25 @@
+Ícones da Kurumin Dock
+======================
+
+Os ícones desta pasta vêm do tema de ícones Oxygen do KDE (era KDE 4):
+  Projeto:  https://github.com/KDE/oxygen-icons
+  Arquivos: https://raw.githubusercontent.com/KDE/oxygen-icons/master/<caminho>
+  Licença:  LGPL-3.0-or-later (GNU Lesser General Public License, versão 3 ou posterior)
+
+Cada ícone foi baixado na versão 128x128 e reduzido para 64x64 (filtro Lanczos).
+
+Arquivo         Ícone Oxygen original
+--------------  ---------------------------------------------------------------
+home.png        128x128/places/user-home.png
+disk.png        128x128/devices/drive-harddisk.png
+terminal.png    128x128/apps/utilities-terminal.png
+browser.png     128x128/apps/internet-web-browser.png
+editor.png      128x128/apps/accessories-text-editor.png
+images.png      128x128/mimetypes/image-x-generic.png
+                (no repositório é um link simbólico para application-x-egon.png)
+music.png       128x128/devices/multimedia-player.png
+monitor.png     128x128/apps/utilities-system-monitor.png
+settings.png    128x128/categories/preferences-system.png
+trash.png       128x128/places/user-trash.png
+
+shelf.png (a faixa translúcida) foi gerada para este tema e não vem do Oxygen.
