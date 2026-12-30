@@ -424,9 +424,7 @@ impl Widget {
             // A bottom bar keeps its gap to the screen edge and grows or shrinks upwards,
             // keeping room for the magnified icons and their label.
             if theme.window.bottombar && saved.icon_size.is_some() {
-                let pad = def.panel.as_ref().map_or(0, |p| p.padding);
-                let head =
-                    ((def.icon_size as f32 * (def.zoom - 1.0)).ceil() as i32 + 34).max(pad + 2);
+                let head = crate::dock::headroom(&def);
                 def.shelf_y += head - def.y;
                 def.y = head;
                 theme.window.h = head + def.icon_size + gap.max(0);
@@ -434,6 +432,22 @@ impl Widget {
             let all = crate::apps::installed();
             let apps = crate::dock::resolve(&def, crate::position::dock_apps(&id).as_deref(), &all);
             theme.window.w = crate::dock::width(&def, apps.len());
+            // Bottom bars keep a surface big enough for the largest icons (Wayland), so
+            // changing the size from the menu never moves the surface under it.
+            let max_size = theme.window.bottombar.then(|| {
+                let big = crate::theme::DockDef {
+                    icon_size: crate::dock::ICON_MAX,
+                    panel: def.panel.clone(),
+                    slots: Vec::new(),
+                    shelf: None,
+                    ..def
+                };
+                let h = crate::dock::headroom(&big) + big.icon_size + gap.max(0);
+                (
+                    crate::dock::width(&big, apps.len()).max(theme.window.w),
+                    h.max(theme.window.h),
+                )
+            });
             let transparent = saved.transparent;
             let (icon_meters, background) =
                 dock_meters(&def, &apps, &mut images, &source, &mut meters, &mut zoomed);
@@ -455,6 +469,7 @@ impl Widget {
                 transparent,
                 opacity: if transparent { 0.0 } else { 1.0 },
                 icon_size: def.icon_size,
+                max_size,
             }
         });
         let zoom = zoom_row(&theme.window, &mut meters, zoomed);
@@ -841,6 +856,11 @@ impl Widget {
         }
         self.hide_serial += 1;
         Some(self.hide_serial)
+    }
+
+    /// Surface size to keep while the widget may grow (a bottom dock's largest icons).
+    pub fn surface_envelope(&self) -> Option<(i32, i32)> {
+        self.dock.as_ref()?.max_size
     }
 
     /// Intellihide dock area (widget coordinates) checked against other windows.

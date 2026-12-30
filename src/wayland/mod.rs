@@ -223,6 +223,8 @@ pub struct MenuPopup {
     configured: bool,
     /// Layer surface given keyboard interactivity while the picker is open.
     keyboard: Option<LayerSurface>,
+    /// Anchor point in surface coordinates.
+    anchor: (i32, i32),
 }
 
 pub fn run(themes: Vec<PathBuf>, opts: Options) -> Result<(), Box<dyn Error>> {
@@ -280,7 +282,11 @@ impl Backend for Wayland {
                 widget.id
             );
         }
-        let place = placement(cfg, position::for_widget(widget), widget.reserve());
+        let place = envelop(
+            placement(cfg, position::for_widget(widget), widget.reserve()),
+            cfg,
+            widget.surface_envelope(),
+        );
         let output = opts.output.as_ref().and_then(|name| {
             let o = self
                 .outputs
@@ -320,7 +326,11 @@ impl Backend for Wayland {
 
     fn update(&mut self, s: &mut Surface, widget: &Widget, opts: &Options) {
         let cfg = &widget.window;
-        let place = placement(cfg, position::for_widget(widget), widget.reserve());
+        let place = envelop(
+            placement(cfg, position::for_widget(widget), widget.reserve()),
+            cfg,
+            widget.surface_envelope(),
+        );
         if place.size != s.placement.size {
             s.configured = false;
         }
@@ -370,6 +380,7 @@ impl Backend for Wayland {
             size,
             configured: false,
             keyboard: keyboard.then(|| s.layer.clone()),
+            anchor: anchor_point(s, at),
         })
     }
 
@@ -411,6 +422,12 @@ impl Backend for Wayland {
 
     /// xdg_popup.reposition (version 3) against the surface's new geometry.
     fn move_menu(&mut self, s: &Surface, p: &mut MenuPopup, at: (f64, f64), size: (u32, u32)) {
+        // A dock kept at its largest size does not move: the anchor stays put.
+        let anchor = anchor_point(s, at);
+        if anchor == p.anchor {
+            return;
+        }
+        p.anchor = anchor;
         let popup = p.popup.xdg_popup();
         if smithay_client_toolkit::reexports::client::Proxy::version(popup) < 3 {
             return;
@@ -678,6 +695,22 @@ fn end_drag(app: &mut App, i: usize) {
     }
 }
 
+/// Grows a bottom bar's surface to `envelope`, drawing the widget at the bottom of it
+/// (and centred when the compositor centres the surface).
+fn envelop(mut p: Placement, cfg: &WindowCfg, envelope: Option<(i32, i32)>) -> Placement {
+    let Some((ew, eh)) = envelope.filter(|_| cfg.bottombar) else {
+        return p;
+    };
+    let (ew, eh) = (ew.max(cfg.w), eh.max(cfg.h));
+    if p.size.0 != 0 {
+        p.offset.0 += (ew - cfg.w) / 2;
+        p.size.0 = ew as u32;
+    }
+    p.offset.1 += eh - cfg.h;
+    p.size.1 = eh as u32;
+    p
+}
+
 fn apply_placement(layer: &LayerSurface, p: &Placement) {
     layer.set_anchor(p.anchor);
     layer.set_size(p.size.0, p.size.1);
@@ -855,6 +888,12 @@ impl PointerHandler for App {
     }
 }
 
+/// Widget point `at` in surface coordinates.
+fn anchor_point(s: &Surface, at: (f64, f64)) -> (i32, i32) {
+    let (ox, oy) = s.placement.offset;
+    (at.0 as i32 + ox, at.1 as i32 + oy)
+}
+
 /// Menu placement: opens at `at` (widget coordinates), flipped or slid to stay on the
 /// output like a Qt menu.
 fn menu_positioner(
@@ -864,9 +903,9 @@ fn menu_positioner(
     size: (u32, u32),
 ) -> Option<XdgPositioner> {
     let positioner = XdgPositioner::new(xdg).ok()?;
-    let (ox, oy) = s.placement.offset;
+    let (x, y) = anchor_point(s, at);
     positioner.set_size(size.0 as i32, size.1 as i32);
-    positioner.set_anchor_rect(at.0 as i32 + ox, at.1 as i32 + oy, 1, 1);
+    positioner.set_anchor_rect(x, y, 1, 1);
     positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
     positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
     positioner.set_constraint_adjustment(
@@ -1063,6 +1102,16 @@ mod tests {
         );
         let p = placement(&cfg(|c| (c.bottom, c.center) = (true, true)), None, 100);
         assert_eq!((p.anchor, p.margin), (Anchor::BOTTOM, [0; 4]));
+
+        // A dock kept at its largest size: the widget sits at the bottom, centred, and
+        // the exclusive zone is still its own.
+        let dock = cfg(|c| (c.bottombar, c.center) = (true, true));
+        let p = envelop(placement(&dock, None, 68), &dock, Some((300, 160)));
+        assert_eq!((p.size, p.exclusive, p.offset), ((300, 160), 68, (50, 60)));
+        // Stretched bars only grow upwards.
+        let bar = cfg(|c| c.bottombar = true);
+        let p = envelop(placement(&bar, None, 100), &bar, Some((300, 160)));
+        assert_eq!((p.size, p.offset), ((0, 160), (10, 60)));
         let p = placement(&cfg(|c| c.center = true), None, 100);
         assert_eq!((p.anchor, p.margin), (Anchor::TOP, [20, 0, 0, 0]));
     }

@@ -368,9 +368,9 @@ impl Menu {
             entries.push(Entry {
                 stepper: Some(Stepper {
                     value: size,
-                    min: 24,
-                    max: 96,
-                    step: 8,
+                    min: crate::dock::ICON_MIN,
+                    max: crate::dock::ICON_MAX,
+                    step: crate::dock::ICON_STEP,
                 }),
                 ..entry(
                     tr("Icon Size", "Tamanho dos ícones"),

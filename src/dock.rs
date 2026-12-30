@@ -17,6 +17,8 @@ pub struct Dock {
     /// Current opacity of the background, eased towards 0 or 1.
     pub opacity: f32,
     pub icon_size: i32,
+    /// Size of the widget with the largest icons the menu offers (bottom bars).
+    pub max_size: Option<(i32, i32)>,
     /// Auto-hide: slides below the screen edge when unused.
     pub autohide: bool,
     /// Intellihide: hides only while a window covers the dock.
@@ -27,6 +29,17 @@ pub struct Dock {
     pub hide: f32,
     /// Top of the visible dock (panel or icons): how far it slides.
     pub top: i32,
+}
+
+/// Icon sizes offered by the menu.
+pub const ICON_MIN: i32 = 24;
+pub const ICON_MAX: i32 = 96;
+pub const ICON_STEP: i32 = 8;
+
+/// Room above the icons of a bottom bar: magnified icons and their label.
+pub fn headroom(def: &DockDef) -> i32 {
+    let pad = def.panel.as_ref().map_or(0, |p| p.padding);
+    ((def.icon_size as f32 * (def.zoom - 1.0)).ceil() as i32 + 34).max(pad + 2)
 }
 
 /// Duration of the background fade.
