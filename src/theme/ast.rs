@@ -106,6 +106,13 @@ impl WindowCfg {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Rollover {
+    pub path: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum MeterKind {
     Text {
         value: String,
@@ -118,8 +125,11 @@ pub enum MeterKind {
         /// Extension `ZOOM=`: peak hover magnification. Images above 1 form the dock's
         /// magnified row and are drawn at W x H (their own size without W/H) at rest.
         zoom: f32,
-        /// `TOOLTIP=`: label shown above the icon while it is magnified.
+        /// `TOOLTIP=`: label shown while the pointer rests on the image (above the icon
+        /// for magnified ones).
         tooltip: Option<String>,
+        /// `PATHROLL=`: image shown at (`XROLL`, `YROLL`) while the pointer is over this one.
+        roll: Option<Rollover>,
     },
     Bar {
         path: String,

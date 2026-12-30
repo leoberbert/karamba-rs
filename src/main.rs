@@ -1,6 +1,7 @@
 //! karamba-rs: SuperKaramba themes on Wayland (wlr-layer-shell) and X11.
 
 mod app;
+mod menu;
 mod position;
 mod render;
 mod sensors;

@@ -1,9 +1,16 @@
-//! Widget positions, stored like `~/.superkaramba/<theme>.rc` (`[theme] widgetPosX/Y`)
-//! under `$XDG_CONFIG_HOME/karamba-rs/`, relative to the top-left corner of the output.
+//! Per-theme state written by `Karamba::writeConfigData` in `~/.superkaramba/<theme>.rc`:
+//! `[internal] lockedPosition` and `[theme] widgetPosX/Y`, kept under
+//! `$XDG_CONFIG_HOME/karamba-rs/`. Positions are relative to the output's top-left corner.
 
 use std::path::PathBuf;
 
 use crate::widget::Widget;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Saved {
+    pub pos: Option<(i32, i32)>,
+    pub locked: Option<bool>,
+}
 
 fn file(id: &str) -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
@@ -13,27 +20,47 @@ fn file(id: &str) -> Option<PathBuf> {
     Some(base.join("karamba-rs").join(format!("{id}.rc")))
 }
 
-pub fn parse(text: &str) -> Option<(i32, i32)> {
+pub fn parse(text: &str) -> Saved {
     let mut section = "";
     let (mut x, mut y): (Option<i32>, Option<i32>) = (None, None);
+    let mut locked = None;
     for line in text.lines().map(str::trim) {
         if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = s;
-        } else if section == "theme" {
-            if let Some((k, v)) = line.split_once('=') {
-                match k.trim() {
-                    "widgetPosX" => x = v.trim().parse().ok(),
-                    "widgetPosY" => y = v.trim().parse().ok(),
-                    _ => {}
-                }
-            }
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        match (section, k.trim()) {
+            ("theme", "widgetPosX") => x = v.trim().parse().ok(),
+            ("theme", "widgetPosY") => y = v.trim().parse().ok(),
+            ("internal", "lockedPosition") => locked = Some(v.trim() == "true"),
+            _ => {}
         }
     }
-    Some((x?.max(0), y?.max(0)))
+    Saved {
+        pos: x.zip(y).map(|(x, y)| (x.max(0), y.max(0))),
+        locked,
+    }
 }
 
-pub fn load(id: &str) -> Option<(i32, i32)> {
-    parse(&std::fs::read_to_string(file(id)?).ok()?)
+fn serialize(s: &Saved) -> String {
+    let mut out = String::new();
+    if let Some(l) = s.locked {
+        out.push_str(&format!("[internal]\nlockedPosition={l}\n"));
+    }
+    if let Some((x, y)) = s.pos {
+        out.push_str(&format!("[theme]\nwidgetPosX={x}\nwidgetPosY={y}\n"));
+    }
+    out
+}
+
+pub fn load(id: &str) -> Saved {
+    file(id)
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .map(|t| parse(&t))
+        .unwrap_or_default()
 }
 
 /// Position from a previous drag; bars always sit where the theme puts them.
@@ -41,22 +68,29 @@ pub fn for_widget(widget: &Widget) -> Option<(i32, i32)> {
     if widget.window.is_bar() {
         None
     } else {
-        load(&widget.id)
+        load(&widget.id).pos
+    }
+}
+
+fn update(id: &str, change: impl FnOnce(&mut Saved)) {
+    let Some(path) = file(id) else { return };
+    let mut s = load(id);
+    change(&mut s);
+    let result = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, serialize(&s)));
+    if let Err(e) = result {
+        eprintln!("karamba-rs: cannot save {}: {e}", path.display());
     }
 }
 
 pub fn save(id: &str, x: i32, y: i32) {
-    let Some(path) = file(id) else { return };
-    let result = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&path, format!("[theme]\nwidgetPosX={x}\nwidgetPosY={y}\n")));
-    if let Err(e) = result {
-        eprintln!(
-            "karamba-rs: cannot save position to {}: {e}",
-            path.display()
-        );
-    }
+    update(id, |s| s.pos = Some((x, y)));
+}
+
+pub fn save_locked(id: &str, locked: bool) {
+    update(id, |s| s.locked = Some(locked));
 }
 
 #[cfg(test)]
@@ -64,11 +98,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_theme_section() {
-        assert_eq!(
-            parse("[internal]\nwidgetPosX=1\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n"),
-            Some((10, 0))
+    fn parses_and_round_trips_both_sections() {
+        let s = parse(
+            "[internal]\nwidgetPosX=1\nlockedPosition=true\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
         );
-        assert_eq!(parse("[theme]\nwidgetPosX=10\n"), None);
+        assert_eq!(
+            s,
+            Saved {
+                pos: Some((10, 0)),
+                locked: Some(true)
+            }
+        );
+        assert_eq!(parse(&serialize(&s)), s);
+        assert_eq!(parse("[theme]\nwidgetPosX=10\n"), Saved::default());
     }
 }

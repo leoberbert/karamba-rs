@@ -9,7 +9,7 @@ use tiny_skia::{
 };
 
 use crate::theme::{Align, Color};
-use crate::widget::{Meter, State, Widget};
+use crate::widget::{Meter, Roll, State, Widget};
 use crate::zoom::{Edge, RectF, ZoomRow};
 use text::{ClipRect, TextRenderer};
 
@@ -47,6 +47,16 @@ pub fn draw_widget(w: &Widget, pm: &mut Pixmap, ox: i32, oy: i32, text: &mut Tex
                     row_drawn = true;
                 }
             }
+            State::Image {
+                roll:
+                    Some(Roll {
+                        img: Some(img),
+                        x,
+                        y,
+                        active: true,
+                    }),
+                ..
+            } => blit(pm, img, ox + x, oy + y),
             State::Image { img: Some(img), .. } => blit(pm, img, ox + m.x, oy + m.y),
             State::Image { img: None, .. } => {}
             State::Bar { .. } => draw_bar(m, pm, ox, oy),
@@ -74,7 +84,23 @@ pub fn draw_widget(w: &Widget, pm: &mut Pixmap, ox: i32, oy: i32, text: &mut Tex
         }
     }
     if let Some(z) = &w.zoom {
-        draw_tooltip(w, z, pm, ox, oy, text);
+        draw_zoom_tooltip(w, z, pm, ox, oy, text);
+    }
+    if let Some((label, (px, py))) = w.visible_tip() {
+        // Qt shows tooltips just below and right of the pointer, above it when they
+        // would not fit.
+        let (px, py, wh) = (px as f32, py as f32, w.window.h as f32);
+        draw_bubble(w, label, pm, ox, oy, text, |_, bh| {
+            let below = py + 20.0;
+            (
+                px + 2.0,
+                if below + bh <= wh {
+                    below
+                } else {
+                    py - TOOLTIP_GAP - bh
+                },
+            )
+        });
     }
 }
 
@@ -136,8 +162,8 @@ fn rounded_rect(r: RectF, radius: f32) -> Option<Path> {
 }
 
 /// Label of the icon under the pointer, beside its magnified image on the side away
-/// from the screen edge, kept inside the widget.
-fn draw_tooltip(
+/// from the screen edge.
+fn draw_zoom_tooltip(
     w: &Widget,
     z: &ZoomRow,
     pm: &mut Pixmap,
@@ -153,6 +179,27 @@ fn draw_tooltip(
     if item.scale() < 1.05 || w.meters[item.meter].hidden {
         return;
     }
+    let icon = z.rect(i);
+    let (cx, cy) = (icon.x + icon.w / 2.0, icon.y + icon.h / 2.0);
+    draw_bubble(w, label, pm, ox, oy, text, |bw, bh| match z.edge() {
+        Edge::Bottom => (cx - bw / 2.0, icon.y - TOOLTIP_GAP - bh),
+        Edge::Top => (cx - bw / 2.0, icon.y + icon.h + TOOLTIP_GAP),
+        Edge::Left => (icon.x + icon.w + TOOLTIP_GAP, cy - bh / 2.0),
+        Edge::Right => (icon.x - TOOLTIP_GAP - bw, cy - bh / 2.0),
+    });
+}
+
+/// Rounded label in the DEFAULTFONT at the position `place(width, height)` returns,
+/// kept inside the widget (a surface cannot draw outside itself).
+fn draw_bubble(
+    w: &Widget,
+    label: &str,
+    pm: &mut Pixmap,
+    ox: i32,
+    oy: i32,
+    text: &mut TextRenderer,
+    place: impl FnOnce(f32, f32) -> (f32, f32),
+) {
     let props = &w.default_text;
     let Some(font) = text.font(&props.font, props.fixed_pitch) else {
         return;
@@ -165,14 +212,7 @@ fn draw_tooltip(
     let (_, line_h) = text.line_metrics(&font, px);
     let bw = text.width(&font, px, label) as f32 + 2.0 * TOOLTIP_PAD.0;
     let bh = line_h as f32 + 2.0 * TOOLTIP_PAD.1;
-    let icon = z.rect(i);
-    let (cx, cy) = (icon.x + icon.w / 2.0, icon.y + icon.h / 2.0);
-    let (x, y) = match z.edge() {
-        Edge::Bottom => (cx - bw / 2.0, icon.y - TOOLTIP_GAP - bh),
-        Edge::Top => (cx - bw / 2.0, icon.y + icon.h + TOOLTIP_GAP),
-        Edge::Left => (icon.x + icon.w + TOOLTIP_GAP, cy - bh / 2.0),
-        Edge::Right => (icon.x - TOOLTIP_GAP - bw, cy - bh / 2.0),
-    };
+    let (x, y) = place(bw, bh);
     let (ww, wh) = (w.window.w as f32, w.window.h as f32);
     let x = x.min(ww - bw).max(0.0).round() + ox as f32;
     let y = y.min(wh - bh).max(0.0).round() + oy as f32;

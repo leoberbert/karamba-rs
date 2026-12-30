@@ -62,6 +62,14 @@ Widgets destravados são arrastados com o botão esquerdo; a posição fica em
 `~/.superkaramba/*.rc`) e tem prioridade sobre o `x`/`y` do tema, como no original.
 Apague o arquivo para voltar à posição do tema.
 
+O botão direito abre o menu do original: **Atualizar** (lê todos os sensores agora),
+**Posição travada** (salva como `[internal] lockedPosition` no mesmo `.rc`; desabilitado
+em barras), **Recarregar tema** e **Fechar este tema** (o programa termina com o último
+tema). "Configurar tema" (opções criadas por scripts Python) e "Para a área de trabalho"
+não existem aqui. `--locked`/`--unlocked` têm prioridade sobre o valor salvo. No Wayland
+o menu é um `xdg_popup` da superfície do widget; no X11, uma janela própria com o
+ponteiro capturado.
+
 ### Docks (barra central)
 
 Temas de dock do SuperKaramba usavam `BOTTOMBAR=true` (ou `TOPBAR`) e um `x` absoluto
@@ -72,7 +80,10 @@ calculado para a resolução do autor. No karamba-rs:
 - `CENTER=true` na linha `KARAMBA` (extensão, ignorada pelo original) ou `--center` na
   linha de comando centraliza a dock na borda em qualquer resolução.
 - `ONTOP=true` coloca a dock na camada `top`, acima das janelas.
-- Os lançadores são `IMAGE` + `CLICKAREA onclick="..."`, como nos temas originais.
+- Os lançadores são `IMAGE` + `CLICKAREA onclick="..."`, como nos temas originais. Na
+  `kurumin_dock`, os cliques chamam `kurumin_dock/abrir.sh <item>`, que escolhe o primeiro
+  programa instalado (gerenciador de arquivos, terminal, navegador...): o `xdg-open` não
+  serve para pastas porque muitos sistemas as associam a um terminal.
 - `ZOOM=1.8` no `IMAGE` (extensão) liga o aumento estilo Mac OS X ao passar o mouse:
   o ícone sob o ponteiro chega a 1,8x, os vizinhos crescem menos e se afastam, e
   tudo volta suavemente ao sair. `W`/`H` dão o tamanho em repouso (use imagens maiores,
@@ -116,7 +127,8 @@ compositor.
   trabalho. Sem fundo publicado, as partes semitransparentes ficam sobre preto.
 - O compositor é detectado na inicialização; ao ligar/desligar o compositor, reinicie o
   karamba-rs.
-- Cliques fora das `CLICKAREA` de widgets travados passam para a área de trabalho (SHAPE).
+- Como no original, o widget inteiro recebe cliques (inclusive o botão direito do menu);
+  `--click-through` deixa todos passarem para a área de trabalho.
 
 ## Compatibilidade com o formato `.theme`
 
@@ -131,7 +143,7 @@ esquisitices — por exemplo `value=""` exibe `""`.
 | `center` (extensão) | ✓ centraliza na borda (docks) |
 | `managed`, `onalldesktops` | widgets ficam sempre em todas as áreas de trabalho; `managed` é ignorado |
 | `DEFAULTFONT`, `TEXT` (fonte, `fontsize` em pixels, cor, `align`, `shadow`, `bgcolor`) | ✓ |
-| `IMAGE` (PNG/JPEG, caminho vindo de sensor) | ✓ — `pathroll` não; `tooltip` só com `zoom` |
+| `IMAGE` (PNG/JPEG, caminho vindo de sensor, `pathroll`/`xroll`/`yroll`, `tooltip`) | ✓ — o tooltip aparece após 700 ms e fica dentro da área do widget |
 | `IMAGE zoom= w= h= tooltip=` (extensão) | ✓ aumento estilo Mac ao passar o mouse |
 | `BAR` (imagem ladrilhada, `vertical`, animação de 1 px a cada 5 ms) | ✓ + extensão `color=` sem `path` |
 | `GRAPH` (`points`, `min`, `max`, `plot`, `scroll`, `color`, `fillcolor`) | ✓ |
@@ -159,7 +171,7 @@ Diferenças deliberadas em relação ao original:
 - `network` sem `device` usa a interface da rota padrão (o original usava `eth1|eth0`).
 - `program` roda no diretório do tema; `textfile` funciona (no KDE 4 ele nunca atualizava o meter).
 - Nomes de dia/mês do `time` seguem `LC_ALL`/`LC_TIME`/`LANG` (português ou inglês).
-- Sem menu de contexto: recarregar é automático ou via `SIGHUP`; travar via `--locked`.
+- Além do menu, recarregar é automático ao salvar o tema ou via `SIGHUP`.
 
 ## Estrutura
 

@@ -27,6 +27,8 @@ pub enum State {
         img: Option<Rc<Pixmap>>,
         /// Part of the magnified row, drawn by it.
         zoomed: bool,
+        tooltip: Option<String>,
+        roll: Option<Roll>,
     },
     Bar {
         img: Option<Rc<Pixmap>>,
@@ -54,6 +56,31 @@ pub enum State {
         /// Magnified icon the area follows (index in the zoom row).
         link: Option<usize>,
     },
+}
+
+/// `ImageLabel` rollover: another image, elsewhere, while the pointer is over this one.
+pub struct Roll {
+    pub img: Option<Rc<Pixmap>>,
+    pub x: i32,
+    pub y: i32,
+    pub active: bool,
+}
+
+/// Tooltip of the image under the pointer; shown after a delay, like Qt's.
+pub struct Tip {
+    pub meter: usize,
+    pub at: (f64, f64),
+    pub shown: bool,
+    serial: u64,
+}
+
+/// What a pointer move asks of the window system.
+#[derive(Debug, Default, PartialEq)]
+pub struct Hover {
+    /// `input_rects` changed.
+    pub input_changed: bool,
+    /// A tooltip waits for `show_tip(serial)` after the delay.
+    pub tip_pending: Option<u64>,
 }
 
 pub struct Meter {
@@ -208,6 +235,15 @@ impl Meter {
             && x < (self.x + self.w) as f64
             && y < (self.y + self.h) as f64
     }
+
+    /// The image's own area (`rect_off` in the original), from its pixmap size.
+    fn image_contains(&self, x: f64, y: f64) -> bool {
+        let State::Image { img: Some(img), .. } = &self.state else {
+            return false;
+        };
+        let (x0, y0) = (self.x as f64, self.y as f64);
+        x >= x0 && y >= y0 && x < x0 + img.width() as f64 && y < y0 + img.height() as f64
+    }
 }
 
 struct Slot {
@@ -239,6 +275,8 @@ pub struct Widget {
     pub zoom_rest: Vec<Option<(Rc<Pixmap>, Pixmap)>>,
     /// DEFAULTFONT, for tooltips.
     pub default_text: TextProps,
+    pub tip: Option<Tip>,
+    tip_serial: u64,
     slots: Vec<Slot>,
     images: ImageCache,
     anim_carry: f64,
@@ -285,15 +323,23 @@ impl Widget {
                     path,
                     zoom,
                     tooltip,
+                    roll,
                 } => {
                     initial = Some(path);
                     if zoom > 1.0 {
-                        zoomed.push((i, zoom, tooltip));
+                        zoomed.push((i, zoom, tooltip.clone()));
                     }
                     State::Image {
                         path: String::new(),
                         img: None,
                         zoomed: false,
+                        tooltip,
+                        roll: roll.map(|r| Roll {
+                            img: images.get(&source, &r.path),
+                            x: r.x,
+                            y: r.y,
+                            active: false,
+                        }),
                     }
                 }
                 MeterKind::Bar {
@@ -385,6 +431,8 @@ impl Widget {
             zoom,
             zoom_rest,
             default_text: theme.default_text,
+            tip: None,
+            tip_serial: 0,
             slots,
             images,
             anim_carry: 0.0,
@@ -518,62 +566,154 @@ impl Widget {
         out
     }
 
-    /// Whether a clickarea is under (x, y); linked areas follow their magnified icon.
-    fn hit(&self, m: &Meter, x: f64, y: f64) -> bool {
-        match (&m.state, &self.zoom) {
-            (State::Click { link: Some(i), .. }, Some(z)) => z.contains(*i, x as f32, y as f32),
-            _ => m.contains(x, y),
+    /// Clickarea under (x, y). Areas linked to magnified icons follow them, and the icon
+    /// drawn on top wins where enlarged icons overlap; then the last unlinked area.
+    fn click_meter(&self, x: f64, y: f64) -> Option<&Meter> {
+        if let Some(z) = &self.zoom {
+            for i in z.paint_order().into_iter().rev() {
+                if !z.contains(i, x as f32, y as f32) {
+                    continue;
+                }
+                let linked = self
+                    .meters
+                    .iter()
+                    .rev()
+                    .find(|m| matches!(m.state, State::Click { link: Some(l), .. } if l == i));
+                if linked.is_some() {
+                    return linked;
+                }
+            }
         }
+        self.meters
+            .iter()
+            .rev()
+            .find(|m| matches!(m.state, State::Click { link: None, .. }) && m.contains(x, y))
     }
 
-    /// Command of the topmost clickarea under (x, y), widget coordinates.
+    /// Command of the clickarea under (x, y), widget coordinates.
     pub fn click_at(&self, x: f64, y: f64) -> Option<String> {
-        self.meters.iter().rev().find_map(|m| match &m.state {
-            State::Click { value, onclick, .. } if self.hit(m, x, y) => {
+        match &self.click_meter(x, y)?.state {
+            State::Click { value, onclick, .. } => {
                 let cmd = self.replace_named(&replace_all_ci(onclick, "%v", value));
                 (!cmd.is_empty()).then_some(cmd)
             }
             _ => None,
-        })
+        }
     }
 
     pub fn over_clickarea(&self, x: f64, y: f64) -> bool {
-        self.meters
-            .iter()
-            .any(|m| matches!(m.state, State::Click { .. }) && self.hit(m, x, y))
+        self.click_meter(x, y).is_some()
     }
 
-    /// Areas taking pointer input, in widget coordinates; `None` for the whole widget.
-    /// Locked widgets only take clicks on their click areas and on the magnified row,
-    /// which grows while hovered so the pointer can follow the enlarged icons.
-    pub fn input_rects(
-        &self,
-        locked: bool,
-        click_through: bool,
-    ) -> Option<Vec<(i32, i32, i32, i32)>> {
+    /// Areas taking pointer input, in widget coordinates; `None` for the whole widget, as
+    /// in the original. With a magnified row, the free room above the icons only takes
+    /// input while the row is hovered, so it does not block the windows below.
+    pub fn input_rects(&self, click_through: bool) -> Option<Vec<(i32, i32, i32, i32)>> {
         if click_through {
             return Some(Vec::new());
         }
-        if !locked {
-            return None;
-        }
-        let mut rects: Vec<_> = self
+        let z = self.zoom.as_ref()?;
+        let (w, h, r) = (self.window.w, self.window.h, z.reserve());
+        let body = match z.edge() {
+            Edge::Bottom => (0, h - r, w, r),
+            Edge::Top => (0, 0, w, r),
+            Edge::Left => (0, 0, r, h),
+            Edge::Right => (w - r, 0, r, h),
+        };
+        let clicks = self
             .meters
             .iter()
             .filter(|m| matches!(m.state, State::Click { .. }))
-            .map(|m| (m.x, m.y, m.w, m.h))
-            .collect();
-        if let Some(z) = &self.zoom {
-            rects.push(z.input_band().to_i32());
-        }
-        Some(rects)
+            .map(|m| (m.x, m.y, m.w, m.h));
+        Some(
+            [body, z.input_band().to_i32()]
+                .into_iter()
+                .chain(clicks)
+                .collect(),
+        )
     }
 
-    /// Pointer at (x, y) or gone; returns whether the input area changed.
-    pub fn hover(&mut self, at: Option<(f64, f64)>) -> bool {
-        self.zoom
-            .as_mut()
-            .is_some_and(|z| z.hover(at.map(|(x, y)| (x as f32, y as f32))))
+    /// Pointer at (x, y), or gone: magnification, rollover images and tooltips.
+    pub fn hover(&mut self, at: Option<(f64, f64)>) -> Hover {
+        let mut out = Hover {
+            input_changed: self
+                .zoom
+                .as_mut()
+                .is_some_and(|z| z.hover(at.map(|(x, y)| (x as f32, y as f32)))),
+            tip_pending: None,
+        };
+        for m in &mut self.meters {
+            let inside = at.is_some_and(|(x, y)| m.image_contains(x, y));
+            if let State::Image { roll: Some(r), .. } = &mut m.state {
+                if r.active != inside {
+                    r.active = inside;
+                    self.dirty = true;
+                }
+            }
+        }
+        let target = at.and_then(|(x, y)| {
+            self.meters.iter().rposition(|m| {
+                !m.hidden
+                    && matches!(
+                        &m.state,
+                        State::Image {
+                            tooltip: Some(_),
+                            zoomed: false,
+                            ..
+                        }
+                    )
+                    && m.image_contains(x, y)
+            })
+        });
+        match (target, &mut self.tip) {
+            // Like a Qt tooltip, it stays where it appeared while on the same image.
+            (Some(i), Some(t)) if t.meter == i => {
+                if let (false, Some(p)) = (t.shown, at) {
+                    t.at = p;
+                }
+            }
+            (Some(i), _) => {
+                self.hide_tip();
+                self.tip_serial += 1;
+                self.tip = Some(Tip {
+                    meter: i,
+                    at: at.unwrap_or_default(),
+                    shown: false,
+                    serial: self.tip_serial,
+                });
+                out.tip_pending = Some(self.tip_serial);
+            }
+            (None, _) => self.hide_tip(),
+        }
+        out
+    }
+
+    /// The tooltip delay ran out.
+    pub fn show_tip(&mut self, serial: u64) {
+        if let Some(t) = &mut self.tip {
+            if t.serial == serial && !t.shown {
+                t.shown = true;
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// Clicks and leaving the image close the tooltip.
+    pub fn hide_tip(&mut self) {
+        if self.tip.take().is_some_and(|t| t.shown) {
+            self.dirty = true;
+        }
+    }
+
+    /// Text and pointer position of the visible tooltip.
+    pub fn visible_tip(&self) -> Option<(&str, (f64, f64))> {
+        let t = self.tip.as_ref().filter(|t| t.shown)?;
+        match &self.meters[t.meter].state {
+            State::Image {
+                tooltip: Some(s), ..
+            } => Some((s.as_str(), t.at)),
+            _ => None,
+        }
     }
 
     /// Depth a bar reserves from its screen edge: the whole widget, except the room left
@@ -804,34 +944,105 @@ mod tests {
         ));
         // The strip above the icons is left for magnification, not reserved.
         assert_eq!(w.reserve(), 68);
+        // The icon strip and the click areas; the room above stays free.
         assert_eq!(
-            w.input_rects(true, false).unwrap(),
+            w.input_rects(false).unwrap(),
             vec![
+                (0, 82, 300, 68),
+                (10, 82, 140, 64),
                 (10, 82, 64, 64),
                 (86, 82, 64, 64),
-                (200, 0, 10, 10),
-                (10, 82, 140, 64)
+                (200, 0, 10, 10)
             ]
         );
-        assert_eq!(w.input_rects(false, false), None);
-        assert_eq!(w.input_rects(true, true), Some(vec![]));
+        assert_eq!(w.input_rects(true), Some(vec![]));
 
         // Above the icons does not count until the row is hovered.
-        assert!(!w.hover(Some((42.0, 40.0))));
-        assert!(w.hover(Some((42.0, 120.0))));
+        assert!(!w.hover(Some((42.0, 40.0))).input_changed);
+        assert!(w.hover(Some((42.0, 120.0))).input_changed);
         assert!(w.animating());
         w.finish_animations();
         assert!(!w.animating());
         // The hovered icon grew upwards: its click area follows it.
         assert_eq!(w.click_at(42.0, 40.0).as_deref(), Some("one"));
-        let band = w.input_rects(true, false).unwrap()[3];
+        let band = w.input_rects(false).unwrap()[1];
         assert_eq!(band, (0, 30, 300, 116));
         assert_eq!(w.click_at(205.0, 5.0).as_deref(), Some("other"));
 
-        assert!(w.hover(None));
+        assert!(w.hover(None).input_changed);
         w.finish_animations();
         assert_eq!(w.click_at(42.0, 40.0), None);
         assert_eq!(w.click_at(42.0, 100.0).as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn overlapping_magnified_icons_click_the_one_on_top() {
+        let dir = std::env::temp_dir().join(format!("karamba-overlap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut icon = Pixmap::new(64, 64).unwrap();
+        icon.fill(tiny_skia::Color::WHITE);
+        std::fs::write(dir.join("i.png"), icon.encode_png().unwrap()).unwrap();
+        // Two icons 40 px apart: they overlap even at rest.
+        let text = "karamba w=200 h=150 bottombar=true\n\
+             image x=10 y=80 path=\"i.png\" zoom=1.8\n\
+             clickarea x=10 y=80 w=64 h=64 onclick=\"one\"\n\
+             image x=50 y=80 path=\"i.png\" zoom=1.8\n\
+             clickarea x=50 y=80 w=64 h=64 onclick=\"two\"";
+        let mut w = Widget::new(Loaded {
+            id: "o".into(),
+            file: dir.join("o.theme"),
+            dir: dir.clone(),
+            source: Source::Dir(dir.clone()),
+            theme: parser::parse(text).unwrap(),
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        w.hover(Some((20.0, 120.0)));
+        w.finish_animations();
+        // Inside both icons: the first one is the larger, drawn on top.
+        assert_eq!(w.click_at(60.0, 120.0).as_deref(), Some("one"));
+        w.hover(Some((110.0, 120.0)));
+        w.finish_animations();
+        assert_eq!(w.click_at(60.0, 120.0).as_deref(), Some("two"));
+    }
+
+    #[test]
+    fn rollover_swaps_the_image_and_tooltip_waits_for_its_delay() {
+        let dir = std::env::temp_dir().join(format!("karamba-roll-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = |w, h| Pixmap::new(w, h).unwrap().encode_png().unwrap();
+        std::fs::write(dir.join("off.png"), png(20, 10)).unwrap();
+        std::fs::write(dir.join("on.png"), png(30, 30)).unwrap();
+        let text = "karamba w=200 h=100\n\
+             image x=10 y=10 path=\"off.png\" pathroll=\"on.png\" xroll=50 tooltip=\"Dica\"";
+        let mut w = Widget::new(Loaded {
+            id: "r".into(),
+            file: dir.join("r.theme"),
+            dir: dir.clone(),
+            source: Source::Dir(dir.clone()),
+            theme: parser::parse(text).unwrap(),
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        let roll = |w: &Widget| match &w.meters[0].state {
+            State::Image { roll: Some(r), .. } => (r.active, r.x, r.y),
+            _ => unreachable!(),
+        };
+        // YROLL missing: the image's own y.
+        assert_eq!(roll(&w), (false, 50, 10));
+        let h = w.hover(Some((15.0, 15.0)));
+        assert!(roll(&w).0);
+        let serial = h.tip_pending.unwrap();
+        assert_eq!(w.visible_tip(), None);
+        // Moving on the same image neither restarts the delay nor shows the tip early.
+        assert_eq!(w.hover(Some((16.0, 15.0))).tip_pending, None);
+        w.show_tip(serial);
+        assert_eq!(w.visible_tip(), Some(("Dica", (16.0, 15.0))));
+        // Outside the image (rect_off): both go away.
+        w.hover(Some((100.0, 80.0)));
+        assert!(!roll(&w).0);
+        assert_eq!(w.visible_tip(), None);
+        // A stale timer does nothing.
+        w.show_tip(serial);
+        assert_eq!(w.visible_tip(), None);
     }
 
     #[test]

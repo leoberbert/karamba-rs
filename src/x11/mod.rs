@@ -38,6 +38,7 @@ use geometry::{Rect, geometry};
 type App = app::App<X11>;
 
 const BUTTON_LEFT: u8 = 1;
+const BUTTON_RIGHT: u8 = 3;
 /// PutImage request header.
 const PUT_IMAGE_HEADER: usize = 24;
 
@@ -297,12 +298,7 @@ impl X11 {
             )
     }
 
-    fn create(
-        &mut self,
-        widget: &Widget,
-        locked: bool,
-        opts: &Options,
-    ) -> Result<XWindow, ReplyOrIdError> {
+    fn create(&mut self, widget: &Widget, opts: &Options) -> Result<XWindow, ReplyOrIdError> {
         let cfg = &widget.window;
         let size = (cfg.w.clamp(1, 32767) as u16, cfg.h.clamp(1, 32767) as u16);
         let monitor = self.monitor(opts.output.as_deref());
@@ -459,7 +455,7 @@ impl X11 {
             input: None,
             bounding: Vec::new(),
         };
-        self.apply_input_shape(&mut win, widget, locked, opts)?;
+        self.apply_input_shape(&mut win, widget, opts)?;
         self.fetch_backdrop(&mut win);
         Ok(win)
     }
@@ -469,10 +465,9 @@ impl X11 {
         &self,
         win: &mut XWindow,
         widget: &Widget,
-        locked: bool,
         opts: &Options,
     ) -> Result<(), ConnectionError> {
-        win.input = widget.input_rects(locked, opts.click_through).map(|rects| {
+        win.input = widget.input_rects(opts.click_through).map(|rects| {
             rects
                 .into_iter()
                 .map(|(x, y, w, h)| Rectangle {
@@ -632,15 +627,23 @@ impl X11 {
         true
     }
 
-    fn put(&self, win: &mut XWindow) -> Result<(), ConnectionError> {
-        let stride = usize::from(win.size.0) * 4;
+    /// Uploads converted pixels into a window's background pixmap and repaints it.
+    fn put_frame(
+        &self,
+        id: xproto::Window,
+        pixmap: xproto::Pixmap,
+        gc: xproto::Gcontext,
+        width: u16,
+        pixels: &[u8],
+    ) -> Result<(), ConnectionError> {
+        let stride = usize::from(width) * 4;
         let rows = ((self.max_request - PUT_IMAGE_HEADER) / stride).max(1);
-        for (n, band) in win.pixels.chunks(stride * rows).enumerate() {
+        for (n, band) in pixels.chunks(stride * rows).enumerate() {
             self.conn.put_image(
                 ImageFormat::Z_PIXMAP,
-                win.pixmap,
-                win.gc,
-                win.size.0,
+                pixmap,
+                gc,
+                width,
                 (band.len() / stride) as u16,
                 0,
                 (n * rows) as i16,
@@ -649,7 +652,12 @@ impl X11 {
                 band,
             )?;
         }
-        self.conn.clear_area(false, win.id, 0, 0, 0, 0)?;
+        self.conn.clear_area(false, id, 0, 0, 0, 0)?;
+        Ok(())
+    }
+
+    fn put(&self, win: &mut XWindow) -> Result<(), ConnectionError> {
+        self.put_frame(win.id, win.pixmap, win.gc, win.size.0, &win.pixels)?;
         if !win.mapped {
             self.conn.map_window(win.id)?;
             win.mapped = true;
@@ -739,27 +747,38 @@ fn convert(src: &[u8], backdrop: Option<&[u32]>, lsb_first: bool, dst: &mut Vec<
     }
 }
 
+/// Override-redirect window of the right-button menu.
+pub struct XPopup {
+    id: xproto::Window,
+    pixmap: xproto::Pixmap,
+    gc: xproto::Gcontext,
+    width: u16,
+    mapped: bool,
+    pixels: Vec<u8>,
+}
+
 impl Backend for X11 {
     type Window = XWindow;
+    type Popup = XPopup;
 
     /// Animated bars redraw at up to 60 frames per second.
     const FRAME_WAIT: Duration = Duration::from_millis(16);
     const FRAME_CALLBACKS: bool = false;
 
-    fn open(&mut self, widget: &Widget, locked: bool, opts: &Options) -> Result<XWindow, String> {
+    fn open(&mut self, widget: &Widget, opts: &Options) -> Result<XWindow, String> {
         if widget.window.managed {
             eprintln!(
                 "karamba-rs: {}: MANAGED windows are shown as desktop widgets",
                 widget.id
             );
         }
-        self.create(widget, locked, opts).map_err(|e| e.to_string())
+        self.create(widget, opts).map_err(|e| e.to_string())
     }
 
     /// Window type and state only take effect when a window is mapped, so a reloaded
     /// theme gets a new window.
-    fn update(&mut self, win: &mut XWindow, widget: &Widget, locked: bool, opts: &Options) {
-        match self.create(widget, locked, opts) {
+    fn update(&mut self, win: &mut XWindow, widget: &Widget, opts: &Options) {
+        match self.create(widget, opts) {
             Ok(new) => {
                 let old = std::mem::replace(win, new);
                 self.destroy(&old);
@@ -768,10 +787,114 @@ impl Backend for X11 {
         }
     }
 
-    fn set_input(&mut self, win: &mut XWindow, widget: &Widget, locked: bool, opts: &Options) {
-        if let Err(e) = self.apply_input_shape(win, widget, locked, opts) {
+    fn set_input(&mut self, win: &mut XWindow, widget: &Widget, opts: &Options) {
+        if let Err(e) = self.apply_input_shape(win, widget, opts) {
             eprintln!("karamba-rs: {}: {e}", widget.id);
         }
+    }
+
+    fn close(&mut self, win: XWindow) {
+        self.destroy(&win);
+    }
+
+    /// Opens at the pointer, flipped like a Qt menu when it would leave the monitor.
+    fn open_menu(&mut self, win: &XWindow, at: (f64, f64), size: (u32, u32)) -> Option<XPopup> {
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        let m = win.monitor;
+        let mut x = win.pos.0 + at.0 as i32;
+        let mut y = win.pos.1 + at.1 as i32;
+        if x + w > m.x + m.w {
+            x -= w;
+        }
+        if y + h > m.y + m.h {
+            y -= h;
+        }
+        let (x, y) = (x.max(m.x), y.max(m.y));
+        let c = &self.conn;
+        let ids = (|| -> Result<_, ReplyOrIdError> {
+            let pixmap = c.generate_id()?;
+            c.create_pixmap(self.depth, pixmap, self.root, w as u16, h as u16)?;
+            let gc = c.generate_id()?;
+            c.create_gc(gc, pixmap, &CreateGCAux::new().graphics_exposures(0))?;
+            let id = c.generate_id()?;
+            c.create_window(
+                self.depth,
+                id,
+                self.root,
+                x as i16,
+                y as i16,
+                w as u16,
+                h as u16,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                self.visual,
+                &CreateWindowAux::new()
+                    .background_pixmap(pixmap)
+                    .border_pixel(0)
+                    .colormap(self.colormap)
+                    .override_redirect(1)
+                    .event_mask(
+                        EventMask::BUTTON_PRESS
+                            | EventMask::BUTTON_RELEASE
+                            | EventMask::POINTER_MOTION,
+                    )
+                    .cursor(self.cursors[0]),
+            )?;
+            Ok((id, pixmap, gc))
+        })();
+        match ids {
+            Ok((id, pixmap, gc)) => Some(XPopup {
+                id,
+                pixmap,
+                gc,
+                width: w as u16,
+                mapped: false,
+                pixels: Vec::new(),
+            }),
+            Err(e) => {
+                eprintln!("karamba-rs: cannot open the menu: {e}");
+                None
+            }
+        }
+    }
+
+    fn menu_ready(&self, _: &XPopup) -> bool {
+        true
+    }
+
+    /// Maps the menu with its first frame and grabs the pointer, so a click anywhere
+    /// else reaches it and closes it.
+    fn present_menu(&mut self, p: &mut XPopup, canvas: &Pixmap) {
+        convert(canvas.data(), None, self.lsb_first, &mut p.pixels);
+        if let Err(e) = self.put_frame(p.id, p.pixmap, p.gc, p.width, &p.pixels) {
+            eprintln!("karamba-rs: cannot draw the menu: {e}");
+            return;
+        }
+        if !p.mapped {
+            p.mapped = true;
+            let c = &self.conn;
+            let _ = c.map_window(p.id);
+            let mask =
+                EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
+            let _ = c.grab_pointer(
+                false,
+                p.id,
+                mask,
+                xproto::GrabMode::ASYNC,
+                xproto::GrabMode::ASYNC,
+                x11rb::NONE,
+                self.cursors[0],
+                x11rb::CURRENT_TIME,
+            );
+        }
+    }
+
+    fn close_menu(&mut self, p: XPopup) {
+        let c = &self.conn;
+        let _ = c.ungrab_pointer(x11rb::CURRENT_TIME);
+        let _ = c.destroy_window(p.id);
+        let _ = c.free_pixmap(p.pixmap);
+        let _ = c.free_gc(p.gc);
     }
 
     fn target(&self, win: &XWindow) -> Option<Target> {
@@ -843,6 +966,10 @@ fn pump(app: &mut App) {
 }
 
 fn pointer_motion(app: &mut App, e: &MotionNotifyEvent) {
+    if app.menu_popup().is_some_and(|p| p.id == e.event) {
+        app.menu_hover(Some((e.event_x.into(), e.event_y.into())));
+        return;
+    }
     let Some(i) = view_of(app, e.event) else {
         return;
     };
@@ -868,6 +995,15 @@ fn pointer_motion(app: &mut App, e: &MotionNotifyEvent) {
 
 fn handle_event(app: &mut App, event: Event) {
     match event {
+        // While the menu is open the grab sends every press to it.
+        Event::ButtonPress(e) if app.menu_popup().is_some_and(|p| p.id == e.event) => {
+            app.menu_press((e.event_x.into(), e.event_y.into()));
+        }
+        Event::ButtonPress(e) if e.detail == BUTTON_RIGHT => {
+            if let Some(i) = view_of(app, e.event) {
+                app.open_menu(i, (e.event_x.into(), e.event_y.into()));
+            }
+        }
         Event::ButtonPress(e) if e.detail == BUTTON_LEFT => {
             let Some(i) = view_of(app, e.event) else {
                 return;
@@ -907,8 +1043,7 @@ fn handle_event(app: &mut App, event: Event) {
                 && e.data.as_data32()[0] == app.backend.atoms.WM_DELETE_WINDOW =>
         {
             if let Some(i) = view_of(app, e.window) {
-                let v = app.remove_view(i);
-                app.backend.destroy(&v.win);
+                app.remove_view(i);
             }
         }
         Event::PropertyNotify(e)
@@ -958,8 +1093,7 @@ fn handle_event(app: &mut App, event: Event) {
 /// Screen resized or monitors changed: places every widget again, like a fresh start.
 fn relayout(app: &mut App) {
     for v in &mut app.views {
-        app.backend
-            .update(&mut v.win, &v.widget, v.locked, &app.opts);
+        app.backend.update(&mut v.win, &v.widget, &app.opts);
         v.widget.dirty = true;
         v.next_frame = None;
     }

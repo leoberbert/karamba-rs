@@ -13,6 +13,8 @@ use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken};
 use tiny_skia::Pixmap;
 
+use crate::menu::{Action, Menu};
+use crate::position;
 use crate::render::{self, text::TextRenderer};
 use crate::sensors::program::{self, Running};
 use crate::theme::WindowCfg;
@@ -20,6 +22,8 @@ use crate::watch::Watcher;
 use crate::widget::{Job, Widget};
 
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(200);
+/// Qt's tooltip wake-up delay.
+const TOOLTIP_DELAY: Duration = Duration::from_millis(700);
 
 /// Where widgets sit relative to normal windows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,9 +57,14 @@ impl Options {
         })
     }
 
-    /// Bars are always locked, as in the original.
-    pub fn locked_for(&self, cfg: &WindowCfg) -> bool {
-        cfg.is_bar() || self.locked.unwrap_or(cfg.locked)
+    /// Bars are always locked; otherwise the command line, then the menu's saved
+    /// "Locked Position", then the theme's LOCKED.
+    pub fn locked_for(&self, widget: &Widget) -> bool {
+        widget.window.is_bar()
+            || self
+                .locked
+                .or_else(|| position::load(&widget.id).locked)
+                .unwrap_or(widget.window.locked)
     }
 }
 
@@ -85,17 +94,28 @@ pub trait Backend: Sized + 'static {
     /// at the frame deadline.
     const FRAME_CALLBACKS: bool;
 
+    /// Popup window of the right-button menu.
+    type Popup;
+
     /// Creates the window for a widget; it shows up with the first presented frame.
-    fn open(
-        &mut self,
-        widget: &Widget,
-        locked: bool,
-        opts: &Options,
-    ) -> Result<Self::Window, String>;
+    fn open(&mut self, widget: &Widget, opts: &Options) -> Result<Self::Window, String>;
     /// Applies a reloaded theme to an existing window.
-    fn update(&mut self, win: &mut Self::Window, widget: &Widget, locked: bool, opts: &Options);
+    fn update(&mut self, win: &mut Self::Window, widget: &Widget, opts: &Options);
     /// Applies `Widget::input_rects` after it changed (hovering a magnified row).
-    fn set_input(&mut self, win: &mut Self::Window, widget: &Widget, locked: bool, opts: &Options);
+    fn set_input(&mut self, win: &mut Self::Window, widget: &Widget, opts: &Options);
+    /// Destroys the window of a closed theme.
+    fn close(&mut self, _win: Self::Window) {}
+    /// Opens a menu of `size` at `at` (widget coordinates) and takes the pointer.
+    fn open_menu(
+        &mut self,
+        win: &Self::Window,
+        at: (f64, f64),
+        size: (u32, u32),
+    ) -> Option<Self::Popup>;
+    /// Whether the menu can be drawn (Wayland waits for its configure).
+    fn menu_ready(&self, popup: &Self::Popup) -> bool;
+    fn present_menu(&mut self, popup: &mut Self::Popup, canvas: &Pixmap);
+    fn close_menu(&mut self, popup: Self::Popup);
     /// Where to draw, or `None` while the window cannot take a frame.
     fn target(&self, win: &Self::Window) -> Option<Target>;
     /// Shows a rendered frame; `animating` asks for a frame callback. Returns success.
@@ -116,6 +136,14 @@ pub struct View<W> {
     canvas: Option<Pixmap>,
     anim_last: Option<Instant>,
     reload: bool,
+}
+
+struct OpenMenu<P> {
+    /// View the menu belongs to.
+    generation: u64,
+    menu: Menu,
+    popup: P,
+    dirty: bool,
 }
 
 pub struct ProgramResult {
@@ -140,6 +168,7 @@ pub struct App<B: Backend> {
     next_generation: u64,
     /// Start of the current wall-clock second at launch; timers are aligned to it.
     epoch: Instant,
+    menu: Option<OpenMenu<B::Popup>>,
 }
 
 fn resolve_relative(dir: &Path, path: &str) -> PathBuf {
@@ -176,6 +205,7 @@ impl<B: Backend> App<B> {
             program_rx: Some(program_rx),
             running: Running::default(),
             next_generation: 0,
+            menu: None,
             epoch: {
                 let subsec = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -260,19 +290,28 @@ impl<B: Backend> App<B> {
         self.signal.stop();
     }
 
-    /// Drops a view whose window the display server closed.
-    pub fn remove_view(&mut self, i: usize) -> View<B::Window> {
+    /// Closes view `i` ("Close This Theme", or the window system closed it); the program
+    /// ends with its last theme.
+    pub fn remove_view(&mut self, i: usize) {
         let v = self.views.remove(i);
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.generation == v.generation)
+        {
+            self.close_menu();
+        }
+        self.backend.close(v.win);
         if self.views.is_empty() {
             self.quit();
         }
-        v
     }
 
     /// Left-button press at widget coordinates: runs the click area's command, otherwise
     /// returns whether the widget may be dragged.
-    pub fn press(&self, i: usize, x: f64, y: f64) -> bool {
-        let v = &self.views[i];
+    pub fn press(&mut self, i: usize, x: f64, y: f64) -> bool {
+        let v = &mut self.views[i];
+        v.widget.hide_tip();
         if let Some(cmd) = v.widget.click_at(x, y) {
             program::launch(&cmd, &v.widget.dir);
             false
@@ -284,9 +323,102 @@ impl<B: Backend> App<B> {
     /// Pointer moved over view `i` (widget coordinates) or left it (`None`).
     pub fn hover(&mut self, i: usize, at: Option<(f64, f64)>) {
         let v = &mut self.views[i];
-        if v.widget.hover(at) {
-            self.backend
-                .set_input(&mut v.win, &v.widget, v.locked, &self.opts);
+        let h = v.widget.hover(at);
+        if h.input_changed {
+            self.backend.set_input(&mut v.win, &v.widget, &self.opts);
+        }
+        if let Some(serial) = h.tip_pending {
+            let generation = v.generation;
+            let timer = Timer::from_duration(TOOLTIP_DELAY);
+            let _ = self
+                .handle
+                .insert_source(timer, move |_, _, app: &mut Self| {
+                    if let Some(v) = app.views.iter_mut().find(|v| v.generation == generation) {
+                        v.widget.show_tip(serial);
+                    }
+                    TimeoutAction::Drop
+                });
+        }
+    }
+
+    /// Right-button press on view `i` at widget coordinates.
+    pub fn open_menu(&mut self, i: usize, at: (f64, f64)) {
+        self.close_menu();
+        let v = &mut self.views[i];
+        v.widget.hide_tip();
+        let menu = Menu::new(v.locked, !v.widget.window.is_bar(), &mut self.text);
+        if let Some(popup) = self.backend.open_menu(&v.win, at, menu.size()) {
+            self.menu = Some(OpenMenu {
+                generation: v.generation,
+                menu,
+                popup,
+                dirty: true,
+            });
+        }
+    }
+
+    /// Pointer over the menu (menu coordinates) or gone from it.
+    pub fn menu_hover(&mut self, at: Option<(f64, f64)>) {
+        if let Some(m) = &mut self.menu {
+            m.dirty |= m.menu.hover(at);
+        }
+    }
+
+    /// A press while the menu is open: runs the entry under it, and closes the menu.
+    pub fn menu_press(&mut self, at: (f64, f64)) {
+        let Some(m) = &self.menu else { return };
+        let chosen = m
+            .menu
+            .entry_at(at.0, at.1)
+            .map(|e| (m.generation, m.menu.action(e)));
+        self.close_menu();
+        if let Some((generation, action)) = chosen {
+            self.run_action(generation, action);
+        }
+    }
+
+    /// Closes the menu (also when the compositor dismissed it).
+    pub fn close_menu(&mut self) {
+        if let Some(m) = self.menu.take() {
+            self.backend.close_menu(m.popup);
+        }
+    }
+
+    pub fn menu_popup(&self) -> Option<&B::Popup> {
+        self.menu.as_ref().map(|m| &m.popup)
+    }
+
+    pub fn menu_popup_mut(&mut self) -> Option<&mut B::Popup> {
+        self.menu.as_mut().map(|m| &mut m.popup)
+    }
+
+    pub fn menu_dirty(&mut self) {
+        if let Some(m) = &mut self.menu {
+            m.dirty = true;
+        }
+    }
+
+    fn run_action(&mut self, generation: u64, action: Action) {
+        let Some(i) = self.views.iter().position(|v| v.generation == generation) else {
+            return;
+        };
+        match action {
+            Action::Update => {
+                let v = &mut self.views[i];
+                let jobs = v.widget.start();
+                let v = &self.views[i];
+                self.spawn_jobs(v.generation, &v.widget.dir, jobs);
+            }
+            Action::ToggleLocked => {
+                let v = &mut self.views[i];
+                v.locked = !v.locked;
+                position::save_locked(&v.widget.id, v.locked);
+            }
+            Action::Reload => {
+                self.views[i].reload = true;
+                self.reload_marked();
+            }
+            Action::Close => self.remove_view(i),
         }
     }
 
@@ -302,8 +434,8 @@ impl<B: Backend> App<B> {
     }
 
     fn add_view(&mut self, mut widget: Widget) {
-        let locked = self.opts.locked_for(&widget.window);
-        let win = match self.backend.open(&widget, locked, &self.opts) {
+        let locked = self.opts.locked_for(&widget);
+        let win = match self.backend.open(&widget, &self.opts) {
             Ok(w) => w,
             Err(e) => {
                 eprintln!("karamba-rs: {}: {e}", widget.id);
@@ -461,12 +593,21 @@ impl<B: Backend> App<B> {
             eprintln!("karamba-rs: reloaded {}", file.display());
             let mut widget = Widget::new(loaded);
             widget.window.center |= self.opts.center;
-            let locked = self.opts.locked_for(&widget.window);
+            let locked = self.opts.locked_for(&widget);
             let generation = self.next_generation;
             self.next_generation += 1;
             let jobs = widget.start();
             let v = &mut self.views[i];
-            self.backend.update(&mut v.win, &widget, locked, &self.opts);
+            if self
+                .menu
+                .as_ref()
+                .is_some_and(|m| m.generation == v.generation)
+            {
+                if let Some(m) = self.menu.take() {
+                    self.backend.close_menu(m.popup);
+                }
+            }
+            self.backend.update(&mut v.win, &widget, &self.opts);
             v.widget = widget;
             v.generation = generation;
             v.locked = locked;
@@ -505,6 +646,16 @@ impl<B: Backend> App<B> {
                 self.draw(i, target, now);
                 if let Some(d) = self.views[i].next_frame {
                     wake = Some(wake.map_or(d, |w| w.min(d)));
+                }
+            }
+        }
+        if let Some(m) = &mut self.menu {
+            if m.dirty && self.backend.menu_ready(&m.popup) {
+                let (w, h) = m.menu.size();
+                if let Some(mut canvas) = Pixmap::new(w, h) {
+                    m.menu.draw(&mut canvas, &mut self.text);
+                    self.backend.present_menu(&mut m.popup, &canvas);
+                    m.dirty = false;
                 }
             }
         }

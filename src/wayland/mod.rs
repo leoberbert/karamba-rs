@@ -19,7 +19,12 @@ use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::pointer::cursor_shape::CursorShapeManager;
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner;
 use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
+use smithay_client_toolkit::globals::{GlobalData, ProvidesBoundGlobal};
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
+use smithay_client_toolkit::shell::xdg::{XdgPositioner, XdgShell};
 use smithay_client_toolkit::shell::wlr_layer::{
     Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
 };
@@ -37,6 +42,7 @@ use crate::widget::Widget;
 type App = app::App<Wayland>;
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 
 /// The compositor lacks wlr-layer-shell (GNOME); nothing was started yet.
 #[derive(Debug)]
@@ -175,13 +181,39 @@ pub struct Wayland {
     outputs: OutputState,
     compositor: CompositorState,
     layer_shell: LayerShell,
+    xdg: Option<WmBase>,
     shm: Shm,
     cursor_shape: Option<CursorShapeManager>,
     qh: QueueHandle<App>,
+    seat: Option<wl_seat::WlSeat>,
     pointer: Option<wl_pointer::WlPointer>,
     shape_device: Option<WpCursorShapeDeviceV1>,
     pointer_serial: u32,
+    /// Serial of the last button press, for the menu's grab.
+    press_serial: u32,
     shape: Option<Shape>,
+}
+
+/// xdg_wm_base for popups only: `XdgShell::bind` would require toplevel window handling.
+struct WmBase(XdgWmBase);
+
+impl ProvidesBoundGlobal<XdgWmBase, 5> for WmBase {
+    fn bound_global(&self) -> Result<XdgWmBase, smithay_client_toolkit::error::GlobalError> {
+        Ok(self.0.clone())
+    }
+}
+
+impl ProvidesBoundGlobal<XdgWmBase, { XdgShell::API_VERSION_MAX }> for WmBase {
+    fn bound_global(&self) -> Result<XdgWmBase, smithay_client_toolkit::error::GlobalError> {
+        Ok(self.0.clone())
+    }
+}
+
+pub struct MenuPopup {
+    popup: Popup,
+    pool: SlotPool,
+    size: (u32, u32),
+    configured: bool,
 }
 
 pub fn run(themes: Vec<PathBuf>, opts: Options) -> Result<(), Box<dyn Error>> {
@@ -197,12 +229,18 @@ pub fn run(themes: Vec<PathBuf>, opts: Options) -> Result<(), Box<dyn Error>> {
         outputs: OutputState::new(&globals, &qh),
         compositor: CompositorState::bind(&globals, &qh)?,
         layer_shell,
+        xdg: globals
+            .bind(&qh, 1..=XdgShell::API_VERSION_MAX, GlobalData)
+            .ok()
+            .map(WmBase),
         shm: Shm::bind(&globals, &qh)?,
         cursor_shape: CursorShapeManager::bind(&globals, &qh).ok(),
         qh,
+        seat: None,
         pointer: None,
         shape_device: None,
         pointer_serial: 0,
+        press_serial: 0,
         shape: None,
     };
     let mut app = App::new(backend, opts, &event_loop);
@@ -216,12 +254,13 @@ pub fn run(themes: Vec<PathBuf>, opts: Options) -> Result<(), Box<dyn Error>> {
 
 impl Backend for Wayland {
     type Window = Surface;
+    type Popup = MenuPopup;
 
     /// A frame callback that never arrives (output off) must not stall updates forever.
     const FRAME_WAIT: Duration = Duration::from_secs(1);
     const FRAME_CALLBACKS: bool = true;
 
-    fn open(&mut self, widget: &Widget, locked: bool, opts: &Options) -> Result<Surface, String> {
+    fn open(&mut self, widget: &Widget, opts: &Options) -> Result<Surface, String> {
         let cfg = &widget.window;
         if cfg.managed {
             eprintln!(
@@ -262,12 +301,12 @@ impl Backend for Wayland {
             output,
             drag: None,
         };
-        self.apply_input_region(&s, widget, locked, opts);
+        self.apply_input_region(&s, widget, opts);
         s.layer.commit();
         Ok(s)
     }
 
-    fn update(&mut self, s: &mut Surface, widget: &Widget, locked: bool, opts: &Options) {
+    fn update(&mut self, s: &mut Surface, widget: &Widget, opts: &Options) {
         let cfg = &widget.window;
         let place = placement(cfg, position::for_widget(widget), widget.reserve());
         if place.size != s.placement.size {
@@ -277,14 +316,65 @@ impl Backend for Wayland {
         apply_placement(&s.layer, &place);
         s.placement = place;
         s.drag = None;
-        self.apply_input_region(s, widget, locked, opts);
+        self.apply_input_region(s, widget, opts);
         s.layer.commit();
     }
 
-    fn set_input(&mut self, s: &mut Surface, widget: &Widget, locked: bool, opts: &Options) {
-        self.apply_input_region(s, widget, locked, opts);
+    fn set_input(&mut self, s: &mut Surface, widget: &Widget, opts: &Options) {
+        self.apply_input_region(s, widget, opts);
         s.layer.commit();
     }
+
+    /// An xdg_popup of the layer surface, with an explicit grab: a click elsewhere makes
+    /// the compositor dismiss it.
+    fn open_menu(&mut self, s: &Surface, at: (f64, f64), size: (u32, u32)) -> Option<MenuPopup> {
+        let xdg = self.xdg.as_ref()?;
+        let positioner = XdgPositioner::new(xdg).ok()?;
+        let (ox, oy) = s.placement.offset;
+        positioner.set_size(size.0 as i32, size.1 as i32);
+        positioner.set_anchor_rect(at.0 as i32 + ox, at.1 as i32 + oy, 1, 1);
+        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        positioner.set_constraint_adjustment(
+            xdg_positioner::ConstraintAdjustment::FlipX
+                | xdg_positioner::ConstraintAdjustment::FlipY
+                | xdg_positioner::ConstraintAdjustment::SlideX
+                | xdg_positioner::ConstraintAdjustment::SlideY,
+        );
+        let surface = self.compositor.create_surface(&self.qh);
+        let popup = Popup::from_surface(None, &positioner, &self.qh, surface, xdg).ok()?;
+        s.layer.get_popup(popup.xdg_popup());
+        if let Some(seat) = &self.seat {
+            popup.xdg_popup().grab(seat, self.press_serial);
+        }
+        popup.wl_surface().commit();
+        let pool = SlotPool::new((size.0 * size.1 * 4) as usize, &self.shm).ok()?;
+        Some(MenuPopup {
+            popup,
+            pool,
+            size,
+            configured: false,
+        })
+    }
+
+    fn menu_ready(&self, p: &MenuPopup) -> bool {
+        p.configured
+    }
+
+    fn present_menu(&mut self, p: &mut MenuPopup, canvas: &Pixmap) {
+        let (w, h) = (p.size.0 as i32, p.size.1 as i32);
+        let Ok((buffer, data)) = p.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else {
+            return;
+        };
+        render::to_argb8888(canvas.data(), data);
+        let surface = p.popup.wl_surface();
+        surface.damage_buffer(0, 0, w, h);
+        if buffer.attach_to(surface).is_ok() {
+            surface.commit();
+        }
+    }
+
+    fn close_menu(&mut self, _popup: MenuPopup) {}
 
     fn target(&self, s: &Surface) -> Option<Target> {
         s.configured.then_some(Target {
@@ -324,9 +414,9 @@ impl Backend for Wayland {
 
 impl Wayland {
     /// See `Widget::input_rects`; stretched bars never take input outside the widget.
-    fn apply_input_region(&self, s: &Surface, widget: &Widget, locked: bool, opts: &Options) {
+    fn apply_input_region(&self, s: &Surface, widget: &Widget, opts: &Options) {
         let surface = s.layer.wl_surface();
-        let rects = widget.input_rects(locked, opts.click_through);
+        let rects = widget.input_rects(opts.click_through);
         if rects.is_none() && s.placement.offset == (0, 0) {
             surface.set_input_region(None);
             return;
@@ -391,7 +481,32 @@ fn view_of(app: &App, surface: &wl_surface::WlSurface) -> Option<usize> {
         .position(|v| v.win.layer.wl_surface() == surface)
 }
 
+fn handle_menu_pointer(app: &mut App, e: &PointerEvent) {
+    match e.kind {
+        PointerEventKind::Enter { serial } => {
+            app.backend.pointer_serial = serial;
+            app.backend.shape = None;
+            app.backend.set_cursor(Cursor::Default);
+            app.menu_hover(Some(e.position));
+        }
+        PointerEventKind::Motion { .. } => app.menu_hover(Some(e.position)),
+        PointerEventKind::Leave { .. } => app.menu_hover(None),
+        PointerEventKind::Press { .. } => app.menu_press(e.position),
+        _ => {}
+    }
+}
+
 fn handle_pointer(app: &mut App, e: &PointerEvent) {
+    if let PointerEventKind::Press { serial, .. } = e.kind {
+        app.backend.press_serial = serial;
+    }
+    if app
+        .menu_popup()
+        .is_some_and(|p| p.popup.wl_surface() == &e.surface)
+    {
+        handle_menu_pointer(app, e);
+        return;
+    }
     let Some(i) = view_of(app, &e.surface) else {
         return;
     };
@@ -439,6 +554,9 @@ fn handle_pointer(app: &mut App, e: &PointerEvent) {
                 start_drag(app, i, e.position);
             }
         }
+        PointerEventKind::Press {
+            button: BTN_RIGHT, ..
+        } => app.open_menu(i, (x, y)),
         PointerEventKind::Release {
             button: BTN_LEFT, ..
         } => end_drag(app, i),
@@ -547,6 +665,7 @@ impl OutputHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        // remove_view also closes a menu that belongs to the surface.
         if let Some(i) = view_of(self, layer.wl_surface()) {
             self.remove_view(i);
         }
@@ -600,6 +719,7 @@ impl SeatHandler for App {
             if let Ok(p) = b.seats.get_pointer(qh, &seat) {
                 b.shape_device = b.cursor_shape.as_ref().map(|m| m.get_shape_device(&p, qh));
                 b.pointer = Some(p);
+                b.seat = Some(seat);
             }
         }
     }
@@ -634,6 +754,32 @@ impl PointerHandler for App {
     ) {
         for e in events {
             handle_pointer(self, e);
+        }
+    }
+}
+
+impl PopupHandler for App {
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        popup: &Popup,
+        _: PopupConfigure,
+    ) {
+        if let Some(m) = self.menu_popup_mut() {
+            if m.popup.wl_surface() == popup.wl_surface() {
+                m.configured = true;
+            }
+        }
+        self.menu_dirty();
+    }
+
+    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        if self
+            .menu_popup()
+            .is_some_and(|m| m.popup.wl_surface() == popup.wl_surface())
+        {
+            self.close_menu();
         }
     }
 }

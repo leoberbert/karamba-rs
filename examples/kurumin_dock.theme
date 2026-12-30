@@ -16,6 +16,10 @@
 #   TOOLTIP="..." rótulo mostrado acima do ícone aumentado (fonte do DEFAULTFONT).
 # Cada CLICKAREA centrada num ícone acompanha o ícone aumentado.
 #
+# Os cliques chamam kurumin_dock/abrir.sh, que escolhe o primeiro programa instalado
+# (gerenciador de arquivos, analisador de disco, terminal...). O xdg-open não serve
+# para pastas: em muitos sistemas elas estão associadas a um terminal.
+#
 # Ícones: KDE Oxygen (LGPL-3.0-or-later), ver kurumin_dock/ICONS.txt.
 
 karamba x=128 y=618 w=768 h=150 bottombar=true center=true ontop=true locked=true
@@ -28,50 +32,50 @@ image x=0 y=103 path="kurumin_dock/shelf.png"
 # ---- Lançadores (ícone 64x64 em repouso + área clicável), passo de 76 px ------
 <group> x=10 y=82
 image path="kurumin_dock/home.png" w=64 h=64 zoom=1.8 tooltip="Pessoal"
-clickarea w=64 h=64 onclick="xdg-open $HOME"
+clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh pessoal"
 </group>
 
 <group> x=86 y=82
 image path="kurumin_dock/disk.png" w=64 h=64 zoom=1.8 tooltip="Disco"
-clickarea w=64 h=64 onclick="xdg-open /"
+clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh disco"
 </group>
 
 <group> x=162 y=82
 image path="kurumin_dock/terminal.png" w=64 h=64 zoom=1.8 tooltip="Terminal"
-clickarea w=64 h=64 onclick="x-terminal-emulator || xfce4-terminal || mate-terminal || foot || alacritty || kitty || konsole || xterm"
+clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh terminal"
 </group>
 
 <group> x=238 y=82
 image path="kurumin_dock/browser.png" w=64 h=64 zoom=1.8 tooltip="Navegador"
-clickarea w=64 h=64 onclick="x-www-browser || firefox || chromium || xdg-open https://www.debian.org"
+clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh navegador"
 </group>
 
 <group> x=314 y=82
 image path="kurumin_dock/editor.png" w=64 h=64 zoom=1.8 tooltip="Editor de textos"
-clickarea w=64 h=64 onclick="mousepad || pluma || kate || gnome-text-editor || gedit || x-terminal-emulator -e nano"
+clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh editor"
 </group>
 
 <group> x=390 y=82
 image path="kurumin_dock/images.png" w=64 h=64 zoom=1.8 tooltip="Imagens"
-clickarea w=64 h=64 onclick="xdg-open $HOME/Imagens || xdg-open $HOME/Pictures || xdg-open $HOME"
+clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh imagens"
 </group>
 
 <group> x=466 y=82
 image path="kurumin_dock/music.png" w=64 h=64 zoom=1.8 tooltip="Música"
-clickarea w=64 h=64 onclick="xdg-open $HOME/Músicas || xdg-open $HOME/Music || xdg-open $HOME"
+clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh musica"
 </group>
 
 <group> x=542 y=82
 image path="kurumin_dock/monitor.png" w=64 h=64 zoom=1.8 tooltip="Monitor do sistema"
-clickarea w=64 h=64 onclick="x-terminal-emulator -e htop || xfce4-terminal -e htop || mate-terminal -e htop || foot htop || kitty htop || alacritty -e htop || xterm -e htop"
+clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh monitor"
 </group>
 
 <group> x=618 y=82
 image path="kurumin_dock/settings.png" w=64 h=64 zoom=1.8 tooltip="Configurações"
-clickarea w=64 h=64 onclick="xfce4-settings-manager || mate-control-center || systemsettings || gnome-control-center"
+clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh configuracoes"
 </group>
 
 <group> x=694 y=82
 image path="kurumin_dock/trash.png" w=64 h=64 zoom=1.8 tooltip="Lixeira"
-clickarea w=64 h=64 onclick="xdg-open trash:/// || gio open trash:///"
+clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh lixeira"
 </group>

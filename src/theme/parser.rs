@@ -109,9 +109,19 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
                 p.set_sensor(&lp);
             }
             "IMAGE" => {
-                if lp.get_string("PATHROLL").is_some_and(|s| !s.is_empty()) {
-                    p.warn(&line, "PATHROLL rollover images are not supported");
-                }
+                // XROLL/YROLL are absolute theme coordinates, defaulting to the image's.
+                let roll = lp
+                    .get_string("PATHROLL")
+                    .filter(|s| !s.is_empty())
+                    .map(|path| {
+                        let xon = lp.get_int("XROLL", 0);
+                        let yon = lp.get_int("YROLL", 0);
+                        Rollover {
+                            path,
+                            x: if xon <= 0 { x } else { xon },
+                            y: if yon <= 0 { y } else { yon },
+                        }
+                    });
                 let zoom = lp
                     .get_string("ZOOM")
                     .and_then(|z| z.parse::<f32>().ok())
@@ -121,6 +131,7 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
                     path: lp.get_string("PATH").unwrap_or_default(),
                     zoom,
                     tooltip: lp.get_string("TOOLTIP").filter(|t| !t.is_empty()),
+                    roll,
                 });
                 p.push_meter(&lp, m);
             }

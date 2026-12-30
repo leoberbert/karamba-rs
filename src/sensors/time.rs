@@ -104,13 +104,17 @@ pub const PT: Names = Names {
     ],
 };
 
-/// Day and month names follow LC_ALL / LC_TIME / LANG (Portuguese or English).
-pub fn locale_names() -> &'static Names {
-    let lang = ["LC_ALL", "LC_TIME", "LANG"]
+/// Whether LC_ALL / LC_TIME / LANG ask for Portuguese (otherwise English).
+pub fn portuguese() -> bool {
+    ["LC_ALL", "LC_TIME", "LANG"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
-        .unwrap_or_default();
-    if lang.starts_with("pt") { &PT } else { &EN }
+        .is_some_and(|l| l.starts_with("pt"))
+}
+
+/// Day and month names follow LC_ALL / LC_TIME / LANG (Portuguese or English).
+pub fn locale_names() -> &'static Names {
+    if portuguese() { &PT } else { &EN }
 }
 
 /// Qt 4 `QDateTime::toString(format)`.
