@@ -349,18 +349,7 @@ impl Backend for Wayland {
                 .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
             s.layer.commit();
         }
-        let positioner = XdgPositioner::new(xdg).ok()?;
-        let (ox, oy) = s.placement.offset;
-        positioner.set_size(size.0 as i32, size.1 as i32);
-        positioner.set_anchor_rect(at.0 as i32 + ox, at.1 as i32 + oy, 1, 1);
-        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
-        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
-        positioner.set_constraint_adjustment(
-            xdg_positioner::ConstraintAdjustment::FlipX
-                | xdg_positioner::ConstraintAdjustment::FlipY
-                | xdg_positioner::ConstraintAdjustment::SlideX
-                | xdg_positioner::ConstraintAdjustment::SlideY,
-        );
+        let positioner = menu_positioner(xdg, s, at, size)?;
         let surface = self.compositor.create_surface(&self.qh);
         let popup = Popup::from_surface(None, &positioner, &self.qh, surface, xdg).ok()?;
         s.layer.get_popup(popup.xdg_popup());
@@ -376,6 +365,21 @@ impl Backend for Wayland {
             configured: false,
             keyboard: keyboard.then(|| s.layer.clone()),
         })
+    }
+
+    /// xdg_popup.reposition (version 3) against the surface's new geometry.
+    fn move_menu(&mut self, s: &Surface, p: &mut MenuPopup, at: (f64, f64), size: (u32, u32)) {
+        let popup = p.popup.xdg_popup();
+        if smithay_client_toolkit::reexports::client::Proxy::version(popup) < 3 {
+            return;
+        }
+        if let Some(positioner) = self
+            .xdg
+            .as_ref()
+            .and_then(|x| menu_positioner(x, s, at, size))
+        {
+            popup.reposition(&positioner, 0);
+        }
     }
 
     fn menu_ready(&self, p: &MenuPopup) -> bool {
@@ -803,6 +807,29 @@ impl PointerHandler for App {
             handle_pointer(self, e);
         }
     }
+}
+
+/// Menu placement: opens at `at` (widget coordinates), flipped or slid to stay on the
+/// output like a Qt menu.
+fn menu_positioner(
+    xdg: &WmBase,
+    s: &Surface,
+    at: (f64, f64),
+    size: (u32, u32),
+) -> Option<XdgPositioner> {
+    let positioner = XdgPositioner::new(xdg).ok()?;
+    let (ox, oy) = s.placement.offset;
+    positioner.set_size(size.0 as i32, size.1 as i32);
+    positioner.set_anchor_rect(at.0 as i32 + ox, at.1 as i32 + oy, 1, 1);
+    positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+    positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+    positioner.set_constraint_adjustment(
+        xdg_positioner::ConstraintAdjustment::FlipX
+            | xdg_positioner::ConstraintAdjustment::FlipY
+            | xdg_positioner::ConstraintAdjustment::SlideX
+            | xdg_positioner::ConstraintAdjustment::SlideY,
+    );
+    Some(positioner)
 }
 
 /// Keys for the picker's search; text comes already composed by xkbcommon.

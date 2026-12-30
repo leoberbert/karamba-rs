@@ -421,12 +421,9 @@ impl Widget {
             if let Some(v) = saved.icon_size {
                 def.icon_size = v.clamp(16, 128);
             }
-            if let Some(v) = saved.zoom {
-                def.zoom = v.clamp(10, 30) as f32 / 10.0;
-            }
             // A bottom bar keeps its gap to the screen edge and grows or shrinks upwards,
             // keeping room for the magnified icons and their label.
-            if theme.window.bottombar && (saved.icon_size.is_some() || saved.zoom.is_some()) {
+            if theme.window.bottombar && saved.icon_size.is_some() {
                 let pad = def.panel.as_ref().map_or(0, |p| p.padding);
                 let head =
                     ((def.icon_size as f32 * (def.zoom - 1.0)).ceil() as i32 + 34).max(pad + 2);
@@ -456,7 +453,6 @@ impl Widget {
                 transparent,
                 opacity: if transparent { 0.0 } else { 1.0 },
                 icon_size: def.icon_size,
-                zoom: (def.zoom * 10.0).round() as i32,
             }
         });
         let zoom = zoom_row(&theme.window, &mut meters, zoomed);

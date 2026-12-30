@@ -12,9 +12,8 @@ pub struct Saved {
     pub locked: Option<bool>,
     /// Dock drawn without its panel or shelf (menu "Transparent Dock").
     pub transparent: bool,
-    /// Dock icon size (px) and magnification (tenths) chosen in the menu.
+    /// Dock icon size (px) chosen in the menu.
     pub icon_size: Option<i32>,
-    pub zoom: Option<i32>,
     /// Dock slides away when unused (menu "Auto-hide").
     pub autohide: bool,
 }
@@ -68,7 +67,7 @@ pub fn parse(text: &str) -> Saved {
     let mut locked = None;
     let mut transparent = false;
     let mut autohide = false;
-    let (mut icon_size, mut zoom) = (None, None);
+    let mut icon_size = None;
     for line in text.lines().map(str::trim) {
         if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = s;
@@ -83,7 +82,6 @@ pub fn parse(text: &str) -> Saved {
             ("internal", "lockedPosition") => locked = Some(v.trim() == "true"),
             ("internal", "dockTransparent") => transparent = v.trim() == "true",
             ("internal", "dockIconSize") => icon_size = v.trim().parse().ok(),
-            ("internal", "dockZoom") => zoom = v.trim().parse().ok(),
             ("internal", "dockAutoHide") => autohide = v.trim() == "true",
             _ => {}
         }
@@ -93,19 +91,13 @@ pub fn parse(text: &str) -> Saved {
         locked,
         transparent,
         icon_size,
-        zoom,
         autohide,
     }
 }
 
 fn serialize(s: &Saved) -> String {
     let mut out = String::new();
-    if s.locked.is_some()
-        || s.transparent
-        || s.icon_size.is_some()
-        || s.zoom.is_some()
-        || s.autohide
-    {
+    if s.locked.is_some() || s.transparent || s.icon_size.is_some() || s.autohide {
         out.push_str("[internal]\n");
     }
     if let Some(l) = s.locked {
@@ -116,9 +108,6 @@ fn serialize(s: &Saved) -> String {
     }
     if let Some(v) = s.icon_size {
         out.push_str(&format!("dockIconSize={v}\n"));
-    }
-    if let Some(v) = s.zoom {
-        out.push_str(&format!("dockZoom={v}\n"));
     }
     if s.autohide {
         out.push_str("dockAutoHide=true\n");
@@ -166,11 +155,8 @@ pub fn save_locked(id: &str, locked: bool) {
     update(id, |s| s.locked = Some(locked));
 }
 
-pub fn save_dock_size(id: &str, icon_size: Option<i32>, zoom: Option<i32>) {
-    update(id, |s| {
-        s.icon_size = icon_size.or(s.icon_size);
-        s.zoom = zoom.or(s.zoom);
-    });
+pub fn save_icon_size(id: &str, px: i32) {
+    update(id, |s| s.icon_size = Some(px));
 }
 
 pub fn save_autohide(id: &str, on: bool) {
@@ -188,7 +174,7 @@ mod tests {
     #[test]
     fn parses_and_round_trips_both_sections() {
         let s = parse(
-            "[internal]\nwidgetPosX=1\nlockedPosition=true\ndockTransparent=true\ndockIconSize=48\ndockZoom=14\ndockAutoHide=true\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
+            "[internal]\nwidgetPosX=1\nlockedPosition=true\ndockTransparent=true\ndockIconSize=48\ndockAutoHide=true\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
         );
         assert_eq!(
             s,
@@ -197,7 +183,6 @@ mod tests {
                 locked: Some(true),
                 transparent: true,
                 icon_size: Some(48),
-                zoom: Some(14),
                 autohide: true,
             }
         );

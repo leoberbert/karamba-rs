@@ -107,8 +107,8 @@ calculado para a resolução do autor. No karamba-rs:
   (um ID por linha, editável à mão) e substitui os `DOCKAPP`; apague o arquivo para
   voltar à lista do tema. **Dock transparente** esmaece o painel/faixa até sumir e deixa só os
   ícones (salvo como `dockTransparent` em `<tema>.rc`). **Tamanho dos ícones** (24–96 px)
-  e **Ampliação** (sem, até 2.4×) mudam com −/+ sem fechar o menu (`dockIconSize`,
-  `dockZoom`). **Ocultar automaticamente** desce a dock para fora da tela após ~1 s
+  muda com −/+ sem fechar o menu (`dockIconSize`); a ampliação vem do `ZOOM` do tema.
+  **Ocultar automaticamente** desce a dock para fora da tela após ~1 s
   sem uso (fica só um traço na borda) e ela volta ao levar o mouse até a borda; com isso
   as janelas usam a tela inteira (`dockAutoHide`).
 - `ZOOM=1.8` no `IMAGE` (extensão) liga o aumento estilo Mac OS X ao passar o mouse:

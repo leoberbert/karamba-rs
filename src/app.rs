@@ -122,6 +122,16 @@ pub trait Backend: Sized + 'static {
     /// Whether the menu can be drawn (Wayland waits for its configure).
     fn menu_ready(&self, popup: &Self::Popup) -> bool;
     fn present_menu(&mut self, popup: &mut Self::Popup, canvas: &Pixmap);
+    /// Puts an open menu back at `at` after its window moved (X11 menus sit on the root
+    /// window and never move).
+    fn move_menu(
+        &mut self,
+        _win: &Self::Window,
+        _popup: &mut Self::Popup,
+        _at: (f64, f64),
+        _size: (u32, u32),
+    ) {
+    }
     fn close_menu(&mut self, popup: Self::Popup);
     /// Where to draw, or `None` while the window cannot take a frame.
     fn target(&self, win: &Self::Window) -> Option<Target>;
@@ -438,7 +448,7 @@ impl<B: Backend> App<B> {
                 .map(|k| (k, d.apps[k].name.clone())),
             len: d.apps.len(),
             transparent: (!d.background.is_empty()).then_some(d.transparent),
-            size: (d.icon_size, d.zoom),
+            icon_size: d.icon_size,
             autohide: v.widget.window.bottombar.then_some(d.autohide),
         });
         let menu = Menu::new(v.locked, !v.widget.window.is_bar(), dock, &mut self.text);
@@ -521,11 +531,30 @@ impl<B: Backend> App<B> {
                 let Some(i) = self.views.iter().position(|v| v.generation == generation) else {
                     return;
                 };
+                let before = self.views[i].widget.window.clone();
                 let mut m = self.menu.take();
                 self.run_action(generation, at, action);
                 if let (Some(m), Some(v)) = (m.as_mut(), self.views.get(i)) {
                     m.generation = v.generation;
                     m.dirty = true;
+                    // A resized dock moves its top-left corner (bottom bars grow upwards,
+                    // centred ones from the middle): keep the menu where it is on screen.
+                    let after = &v.widget.window;
+                    let dx = if after.center {
+                        (after.w - before.w) / 2
+                    } else {
+                        0
+                    };
+                    let dy = if after.bottombar {
+                        after.h - before.h
+                    } else {
+                        0
+                    };
+                    if (dx, dy) != (0, 0) {
+                        m.at = (m.at.0 + f64::from(dx), m.at.1 + f64::from(dy));
+                        self.backend
+                            .move_menu(&v.win, &mut m.popup, m.at, m.content.size());
+                    }
                 }
                 self.menu = m;
             }
@@ -598,13 +627,7 @@ impl<B: Backend> App<B> {
             }),
             Action::DockIconSize(px) => {
                 let v = &mut self.views[i];
-                position::save_dock_size(&v.widget.id, Some(px), None);
-                v.reload = true;
-                self.reload_marked();
-            }
-            Action::DockZoom(z) => {
-                let v = &mut self.views[i];
-                position::save_dock_size(&v.widget.id, None, Some(z));
+                position::save_icon_size(&v.widget.id, px);
                 v.reload = true;
                 self.reload_marked();
             }

@@ -28,8 +28,6 @@ pub enum Action {
     ToggleAutoHide,
     /// Dock icon size in px.
     DockIconSize(i32),
-    /// Dock magnification in tenths.
-    DockZoom(i32),
     /// Moves dock item `.0` by `.1` places.
     DockMove(usize, isize),
     /// Appends a desktop entry to the dock (from the picker).
@@ -75,21 +73,14 @@ pub struct DockEntries {
     pub len: usize,
     /// Whether the dock is transparent; `None` when it has no panel/shelf to hide.
     pub transparent: Option<bool>,
-    /// Icon size (px) and magnification (tenths).
-    pub size: (i32, i32),
+    /// Icon size (px).
+    pub icon_size: i32,
     /// Auto-hide state; `None` where the dock cannot hide (not a bottom bar).
     pub autohide: Option<bool>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum StepKind {
-    IconSize,
-    Zoom,
-}
-
-/// A value changed with − and + at the end of the row.
+/// A value changed with − and + at the end of the row (icon size in px).
 struct Stepper {
-    kind: StepKind,
     value: i32,
     min: i32,
     max: i32,
@@ -98,24 +89,11 @@ struct Stepper {
 
 impl Stepper {
     fn action(&self) -> Action {
-        match self.kind {
-            StepKind::IconSize => Action::DockIconSize(self.value),
-            StepKind::Zoom => Action::DockZoom(self.value),
-        }
+        Action::DockIconSize(self.value)
     }
 
     fn label(&self) -> String {
-        match self.kind {
-            StepKind::IconSize => format!("{} px", self.value),
-            StepKind::Zoom if self.value <= 10 => {
-                if portuguese() {
-                    "Sem".into()
-                } else {
-                    "Off".into()
-                }
-            }
-            StepKind::Zoom => format!("{:.1}×", self.value as f32 / 10.0),
-        }
+        format!("{} px", self.value)
     }
 }
 
@@ -373,10 +351,9 @@ impl Menu {
                     )
                 });
             }
-            let (size, zoom) = d.size;
+            let size = d.icon_size;
             entries.push(Entry {
                 stepper: Some(Stepper {
-                    kind: StepKind::IconSize,
                     value: size,
                     min: 24,
                     max: 96,
@@ -388,22 +365,6 @@ impl Menu {
                     "zoom-fit-best",
                     true,
                     true,
-                )
-            });
-            entries.push(Entry {
-                stepper: Some(Stepper {
-                    kind: StepKind::Zoom,
-                    value: zoom,
-                    min: 10,
-                    max: 24,
-                    step: 2,
-                }),
-                ..entry(
-                    tr("Magnification", "Ampliação"),
-                    Action::DockZoom(zoom),
-                    "zoom-in",
-                    true,
-                    false,
                 )
             });
         }
@@ -729,7 +690,7 @@ mod tests {
             item: Some((0, "Arquivos".into())),
             len: 3,
             transparent: Some(false),
-            size: (64, 18),
+            icon_size: 64,
             autohide: None,
         };
         let m = Menu::new(true, true, Some(dock), &mut text);
@@ -756,7 +717,7 @@ mod tests {
                 item: None,
                 len: 3,
                 transparent: None,
-                size: (64, 18),
+                icon_size: 64,
                 autohide: None,
             }),
             &mut text,
@@ -773,7 +734,7 @@ mod tests {
             item: Some((2, "Firefox".into())),
             len: 3,
             transparent: None,
-            size: (64, 18),
+            icon_size: 64,
             autohide: None,
         };
         let mut m = Menu::new(true, true, Some(dock), &mut text);
@@ -789,7 +750,7 @@ mod tests {
                 item: Some((2, "Firefox".into())),
                 len: 3,
                 transparent: None,
-                size: (64, 18),
+                icon_size: 64,
                 autohide: None,
             }),
             &mut text,
@@ -808,7 +769,7 @@ mod tests {
             item: None,
             len: 3,
             transparent: None,
-            size: (32, 18),
+            icon_size: 32,
             autohide: None,
         };
         let mut m = Menu::new(true, true, Some(dock), &mut text);

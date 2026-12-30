@@ -17,8 +17,6 @@ pub struct Dock {
     /// Current opacity of the background, eased towards 0 or 1.
     pub opacity: f32,
     pub icon_size: i32,
-    /// Magnification in tenths (18 = 1.8×).
-    pub zoom: i32,
     /// Auto-hide: slides below the screen edge when unused.
     pub autohide: bool,
     /// Target of the slide, and how far it got (0 shown, 1 hidden).
