@@ -22,13 +22,9 @@ pub enum Action {
     Close,
     /// Opens the application picker of a dock.
     DockPick,
-    /// Asks to confirm removing dock item `.0`.
+    /// Removes dock item `.0` (after the second click on its entry).
     DockRemove(usize),
-    /// Removes dock item `.0` (confirmed).
-    DockRemoveConfirmed(usize),
     ToggleTransparent,
-    /// Closes the confirmation without doing anything.
-    Cancel,
     /// Moves dock item `.0` by `.1` places.
     DockMove(usize, isize),
     /// Appends a desktop entry to the dock (from the picker).
@@ -94,6 +90,7 @@ pub mod style {
     pub const MUTED: Color = Color::rgb(140, 144, 156);
     pub const DISABLED: Color = Color::rgb(105, 108, 118);
     pub const ACCENT: Color = Color::rgb(76, 132, 255);
+    pub const DANGER: Color = Color::rgb(222, 64, 72);
     pub const HOVER: Color = Color {
         r: 255,
         g: 255,
@@ -169,6 +166,7 @@ fn make_entry(
         checked: None,
         enabled,
         separator_before,
+        confirm: None,
     }
 }
 
@@ -218,6 +216,8 @@ struct Entry {
     checked: Option<bool>,
     enabled: bool,
     separator_before: bool,
+    /// Label of the second step: the first press only arms the entry.
+    confirm: Option<String>,
 }
 
 const PAD: f32 = 6.0;
@@ -235,6 +235,8 @@ pub struct Menu {
     tops: Vec<f32>,
     size: (u32, u32),
     hovered: Option<usize>,
+    /// Entry waiting for its confirming press.
+    armed: Option<usize>,
 }
 
 impl Menu {
@@ -257,13 +259,20 @@ impl Menu {
             if let Some((k, name)) = &d.item {
                 let k = *k;
                 header = Some(name.clone());
-                entries.push(entry(
-                    tr("Remove from Dock", "Remover da dock"),
-                    Action::DockRemove(k),
-                    "list-remove",
-                    true,
-                    false,
-                ));
+                entries.push(Entry {
+                    confirm: Some(if pt {
+                        format!("Clique para remover “{name}”")
+                    } else {
+                        format!("Click to remove “{name}”")
+                    }),
+                    ..entry(
+                        tr("Remove from Dock", "Remover da dock"),
+                        Action::DockRemove(k),
+                        "list-remove",
+                        true,
+                        false,
+                    )
+                });
                 entries.push(entry(
                     tr("Move Left", "Mover para a esquerda"),
                     Action::DockMove(k, -1),
@@ -306,16 +315,19 @@ impl Menu {
             true,
             dock.is_some(),
         ));
-        entries.push(Entry {
-            checked: Some(locked),
-            ..entry(
-                tr("Locked Position", "Posição travada"),
-                Action::ToggleLocked,
-                "object-locked",
-                can_unlock,
-                false,
-            )
-        });
+        // Bars sit where the theme puts them: there is nothing to lock.
+        if can_unlock {
+            entries.push(Entry {
+                checked: Some(locked),
+                ..entry(
+                    tr("Locked Position", "Posição travada"),
+                    Action::ToggleLocked,
+                    "object-locked",
+                    true,
+                    false,
+                )
+            });
+        }
         entries.push(entry(
             tr("Reload Theme", "Recarregar tema"),
             Action::Reload,
@@ -333,49 +345,12 @@ impl Menu {
         Self::build(header, entries, text)
     }
 
-    /// Second step of "Remove from Dock": the app's name and an explicit choice.
-    pub fn confirm_remove(k: usize, name: &str, text: &mut TextRenderer) -> Self {
-        let pt = portuguese();
-        let icons = Icons::new();
-        let (header, yes, no) = if pt {
-            (
-                format!("Remover “{name}” da dock?"),
-                "Sim, remover",
-                "Cancelar",
-            )
-        } else {
-            (
-                format!("Remove “{name}” from the Dock?"),
-                "Yes, remove",
-                "Cancel",
-            )
-        };
-        let entries = vec![
-            make_entry(
-                &icons,
-                yes.into(),
-                Action::DockRemoveConfirmed(k),
-                "user-trash",
-                true,
-                false,
-            ),
-            make_entry(
-                &icons,
-                no.into(),
-                Action::Cancel,
-                "window-close",
-                true,
-                false,
-            ),
-        ];
-        Self::build(Some(header), entries, text)
-    }
-
     fn build(header: Option<String>, entries: Vec<Entry>, text: &mut TextRenderer) -> Self {
         let widest = text.font("Sans", false).map_or(160, |f| {
             entries
                 .iter()
-                .map(|e| text.width(&f, FONT_PX, &e.label))
+                .flat_map(|e| std::iter::once(&e.label).chain(&e.confirm))
+                .map(|l| text.width(&f, FONT_PX, l))
                 .chain(header.iter().map(|h| text.width(&f, FONT_PX, h)))
                 .max()
                 .unwrap_or(0)
@@ -399,6 +374,7 @@ impl Menu {
             tops,
             size: (width.ceil().max(200.0) as u32, (y + PAD).ceil() as u32),
             hovered: None,
+            armed: None,
         }
     }
 
@@ -426,9 +402,13 @@ impl Menu {
         (*key == Key::Escape).then_some(Press::Close(None))
     }
 
-    pub fn press(&self, x: f64, y: f64) -> Press {
+    pub fn press(&mut self, x: f64, y: f64) -> Press {
         let inside = x >= 0.0 && y >= 0.0 && x < self.size.0 as f64 && y < self.size.1 as f64;
         match self.entry_at(x, y) {
+            Some(i) if self.entries[i].confirm.is_some() && self.armed != Some(i) => {
+                self.armed = Some(i);
+                Press::Stay
+            }
             Some(i) => Press::Close(Some(self.action(i))),
             None if inside => Press::Stay,
             None => Press::Close(None),
@@ -440,6 +420,10 @@ impl Menu {
         let h = at.and_then(|(x, y)| self.entry_at(x, y));
         let changed = h != self.hovered;
         self.hovered = h;
+        // Leaving an armed entry for another one takes the confirmation back.
+        if changed && h.is_some() && h != self.armed && self.armed.is_some() {
+            self.armed = None;
+        }
         changed
     }
 
@@ -472,22 +456,29 @@ impl Menu {
                 w: w - 2.0 * PAD,
                 h: ROW_H,
             };
-            if hovered {
+            let armed = self.armed == Some(i);
+            if armed {
+                fill_round(pm, row, ROW_RADIUS, DANGER);
+            } else if hovered {
                 fill_round(pm, row, ROW_RADIUS, ACCENT);
             }
             if let Some(img) = &e.icon {
                 icon(pm, img, 14.0, top + (ROW_H - ICON) / 2.0, ICON, !e.enabled);
             }
-            let color = match (e.enabled, hovered) {
+            let color = match (e.enabled, hovered || armed) {
                 (false, _) => DISABLED,
                 (true, true) => Color::WHITE,
                 (true, false) => TEXT,
+            };
+            let label = match (&e.confirm, armed) {
+                (Some(c), true) => c,
+                _ => &e.label,
             };
             text.draw(
                 pm,
                 &font,
                 FONT_PX,
-                &e.label,
+                label,
                 TEXT_X as i32,
                 middle(top, ROW_H),
                 color,
@@ -537,27 +528,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_hit_and_skip_disabled_entries() {
+    fn rows_hit_and_bars_have_no_lock_entry() {
         let mut text = TextRenderer::default();
         let mut m = Menu::new(true, false, None, &mut text);
-        let (w, h) = m.size();
-        assert!(w >= 200 && h as f32 > 4.0 * ROW_H);
+        let actions: Vec<_> = m.entries.iter().map(|e| e.action.clone()).collect();
+        assert_eq!(actions, [Action::Update, Action::Reload, Action::Close]);
         let tops = m.tops.clone();
         let mid = |i: usize| (10.0, (tops[i] + ROW_H / 2.0) as f64);
         assert_eq!(m.entry_at(mid(0).0, mid(0).1), Some(0));
-        // Bars cannot be unlocked: the entry is greyed out.
-        assert_eq!(m.entry_at(mid(1).0, mid(1).1), None);
-        assert_eq!(m.action(3), Action::Close);
         // Between rows (the separator) and outside the menu.
-        assert_eq!(m.entry_at(10.0, (tops[2] - 2.0) as f64), None);
+        assert_eq!(m.entry_at(10.0, (tops[1] - 2.0) as f64), None);
         assert_eq!(m.entry_at(-1.0, mid(0).1), None);
-        let (x, y) = mid(3);
+        let (x, y) = mid(2);
         assert!(m.hover(Some((x, y))));
         assert!(!m.hover(Some((x, y))));
         assert!(m.hover(None));
         assert_eq!(m.press(x, y), Press::Close(Some(Action::Close)));
-        assert_eq!(m.press(mid(1).0, mid(1).1), Press::Stay);
         assert_eq!(m.press(-5.0, 5.0), Press::Close(None));
+        let m = Menu::new(false, true, None, &mut text);
+        assert_eq!(m.entries[1].action, Action::ToggleLocked);
     }
 
     #[test]
@@ -601,19 +590,33 @@ mod tests {
     }
 
     #[test]
-    fn removal_asks_first() {
+    fn removal_needs_a_second_press_on_the_same_entry() {
         let mut text = TextRenderer::default();
-        let m = Menu::confirm_remove(2, "Firefox", &mut text);
-        assert!(m.header.as_deref().is_some_and(|h| h.contains("Firefox")));
-        let mid = |i: usize| (10.0, (m.tops[i] + ROW_H / 2.0) as f64);
-        assert_eq!(
-            m.press(mid(0).0, mid(0).1),
-            Press::Close(Some(Action::DockRemoveConfirmed(2)))
+        let dock = DockEntries {
+            item: Some((2, "Firefox".into())),
+            len: 3,
+            transparent: None,
+        };
+        let mut m = Menu::new(true, true, Some(dock), &mut text);
+        let mid = |m: &Menu, i: usize| (10.0, (m.tops[i] + ROW_H / 2.0) as f64);
+        let (x, y) = mid(&m, 0);
+        assert_eq!(m.press(x, y), Press::Stay);
+        assert_eq!(m.press(x, y), Press::Close(Some(Action::DockRemove(2))));
+        // Moving to another entry disarms it.
+        let mut m = Menu::new(
+            true,
+            true,
+            Some(DockEntries {
+                item: Some((2, "Firefox".into())),
+                len: 3,
+                transparent: None,
+            }),
+            &mut text,
         );
-        assert_eq!(
-            m.press(mid(1).0, mid(1).1),
-            Press::Close(Some(Action::Cancel))
-        );
-        assert_eq!(m.key(&Key::Escape), Some(Press::Close(None)));
+        m.press(x, y);
+        let (x2, y2) = mid(&m, 1);
+        m.hover(Some((x2, y2)));
+        m.hover(Some((x, y)));
+        assert_eq!(m.press(x, y), Press::Stay);
     }
 }

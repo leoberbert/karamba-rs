@@ -11,10 +11,15 @@ pub struct Dock {
     pub meters: Vec<usize>,
     /// Vertical extent (top, height) of the panel, which a bar must reserve too.
     pub panel: Option<(i32, i32)>,
-    /// The theme draws a panel or shelf, which the menu can switch off.
-    pub has_background: bool,
+    /// Panel/shelf meters, which the menu can fade out ("Transparent Dock").
+    pub background: Vec<usize>,
     pub transparent: bool,
+    /// Current opacity of the background, eased towards 0 or 1.
+    pub opacity: f32,
 }
+
+/// Duration of the background fade.
+pub const FADE_MS: f32 = 260.0;
 
 /// The panel behind the icons: rounded, translucent, with a faint light edge.
 pub fn panel_pixmap(p: &crate::theme::DockPanel, w: u32, h: u32) -> Option<Pixmap> {

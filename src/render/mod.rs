@@ -38,8 +38,29 @@ fn solid(c: Color, anti_alias: bool) -> Paint<'static> {
 /// is drawn where its first icon is, and its tooltip last, above everything.
 pub fn draw_widget(w: &Widget, pm: &mut Pixmap, ox: i32, oy: i32, text: &mut TextRenderer) {
     let mut row_drawn = false;
-    for m in w.meters.iter().filter(|m| !m.hidden) {
+    // The dock's panel/shelf, fading with "Transparent Dock".
+    let (background, fade): (&[usize], f32) = w
+        .dock
+        .as_ref()
+        .map_or((&[], 1.0), |d| (&d.background, d.opacity));
+    for (i, m) in w.meters.iter().enumerate().filter(|(_, m)| !m.hidden) {
         match &m.state {
+            State::Image { img: Some(img), .. } if fade < 1.0 && background.contains(&i) => {
+                if fade > 0.0 {
+                    let paint = tiny_skia::PixmapPaint {
+                        opacity: fade,
+                        ..Default::default()
+                    };
+                    pm.draw_pixmap(
+                        ox + m.x,
+                        oy + m.y,
+                        img.as_ref().as_ref(),
+                        &paint,
+                        Transform::identity(),
+                        None,
+                    );
+                }
+            }
             State::Text { lines, props, .. } => draw_text(m, lines, props, pm, ox, oy, text),
             State::Image { zoomed: true, .. } => {
                 if let (Some(z), false) = (&w.zoom, row_drawn) {

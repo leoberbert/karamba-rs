@@ -415,15 +415,8 @@ impl Widget {
             let apps = crate::dock::resolve(&def, crate::position::dock_apps(&id).as_deref(), &all);
             theme.window.w = crate::dock::width(&def, apps.len());
             let transparent = crate::position::load(&id).transparent;
-            let icon_meters = dock_meters(
-                &def,
-                transparent,
-                &apps,
-                &mut images,
-                &source,
-                &mut meters,
-                &mut zoomed,
-            );
+            let (icon_meters, background) =
+                dock_meters(&def, &apps, &mut images, &source, &mut meters, &mut zoomed);
             let panel = def
                 .panel
                 .as_ref()
@@ -432,8 +425,9 @@ impl Widget {
                 apps,
                 meters: icon_meters,
                 panel,
-                has_background: def.panel.is_some() || def.shelf.is_some(),
+                background,
                 transparent,
+                opacity: if transparent { 0.0 } else { 1.0 },
             }
         });
         let zoom = zoom_row(&theme.window, &mut meters, zoomed);
@@ -782,8 +776,23 @@ impl Widget {
         }
     }
 
+    /// Fades the dock's panel/shelf out (or back in).
+    pub fn set_dock_transparent(&mut self, on: bool) {
+        if let Some(d) = &mut self.dock {
+            d.transparent = on;
+            self.dirty = true;
+        }
+    }
+
+    fn fading(&self) -> bool {
+        self.dock
+            .as_ref()
+            .is_some_and(|d| d.opacity != if d.transparent { 0.0 } else { 1.0 })
+    }
+
     pub fn animating(&self) -> bool {
-        self.zoom.as_ref().is_some_and(ZoomRow::animating)
+        self.fading()
+            || self.zoom.as_ref().is_some_and(ZoomRow::animating)
             || self
                 .meters
                 .iter()
@@ -792,6 +801,17 @@ impl Widget {
 
     /// Moves animated bars by one pixel per 5 ms elapsed and eases magnified icons.
     pub fn advance(&mut self, elapsed_ms: f64) {
+        if self.fading() {
+            if let Some(d) = &mut self.dock {
+                let step = elapsed_ms as f32 / crate::dock::FADE_MS;
+                d.opacity = if d.transparent {
+                    (d.opacity - step).max(0.0)
+                } else {
+                    (d.opacity + step).min(1.0)
+                };
+                self.dirty = true;
+            }
+        }
         if self
             .zoom
             .as_mut()
@@ -818,6 +838,9 @@ impl Widget {
     }
 
     pub fn finish_animations(&mut self) {
+        if let Some(d) = &mut self.dock {
+            d.opacity = if d.transparent { 0.0 } else { 1.0 };
+        }
         if let Some(z) = &mut self.zoom {
             z.settle();
         }
@@ -831,16 +854,17 @@ impl Widget {
 }
 
 /// Shelf and one icon + clickarea per application of a DOCK, after the theme's meters.
+/// Icon meters and background (panel, shelf) meters of a dock.
 fn dock_meters(
     def: &crate::theme::DockDef,
-    transparent: bool,
     apps: &[crate::apps::App],
     images: &mut ImageCache,
     source: &Source,
     meters: &mut Vec<Meter>,
     zoomed: &mut Vec<(usize, f32, Option<String>)>,
-) -> Vec<usize> {
+) -> (Vec<usize>, Vec<usize>) {
     let width = crate::dock::width(def, apps.len());
+    let mut background = Vec::new();
     let mut icon_meters = Vec::with_capacity(apps.len());
     let meter = |x, y, w, h, state| Meter {
         x,
@@ -854,9 +878,10 @@ fn dock_meters(
     // Shelf and panel span the icons and margins, not the room kept for magnification.
     let pad = crate::dock::end_pad(def);
     let shelf_w = (width - 2 * pad).max(1);
-    if let Some(p) = def.panel.as_ref().filter(|_| !transparent) {
+    if let Some(p) = &def.panel {
         let (y, h) = (def.y - p.padding, def.icon_size + 2 * p.padding);
         if let Some(img) = crate::dock::panel_pixmap(p, shelf_w as u32, h as u32) {
+            background.push(meters.len());
             meters.push(meter(
                 pad,
                 y,
@@ -875,11 +900,11 @@ fn dock_meters(
     if let Some(shelf) = def
         .shelf
         .as_ref()
-        .filter(|_| !transparent)
         .and_then(|p| images.get(source, p))
         .and_then(|img| crate::dock::stretch_shelf(&img, shelf_w as u32))
     {
         let h = shelf.height() as i32;
+        background.push(meters.len());
         meters.push(meter(
             pad,
             def.shelf_y,
@@ -944,7 +969,7 @@ fn dock_meters(
             },
         ));
     }
-    icon_meters
+    (icon_meters, background)
 }
 
 /// Builds the magnified row from the loaded IMAGE meters with ZOOM > 1 and links every

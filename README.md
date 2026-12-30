@@ -102,10 +102,10 @@ calculado para a resolução do autor. No karamba-rs:
   da dock acompanha a quantidade de ícones.
 - Editar a dock pelo botão direito: **Adicionar aplicativo…** abre a lista de todos os
   aplicativos instalados por categoria (roda do mouse rola; digite para buscar pelo nome,
-  ↑/↓ escolhe, Enter adiciona, Esc limpa a busca/fecha), e sobre um ícone: **Remover** (pede confirmação),
+  ↑/↓ escolhe, Enter adiciona, Esc limpa a busca/fecha), e sobre um ícone: **Remover** (o item fica vermelho pedindo um segundo clique),
   **Mover para a esquerda/direita**. A lista fica em `~/.config/karamba-rs/<tema>.dock`
   (um ID por linha, editável à mão) e substitui os `DOCKAPP`; apague o arquivo para
-  voltar à lista do tema. **Dock transparente** esconde o painel/faixa e deixa só os
+  voltar à lista do tema. **Dock transparente** esmaece o painel/faixa até sumir e deixa só os
   ícones (salvo como `dockTransparent` em `<tema>.rc`).
 - `ZOOM=1.8` no `IMAGE` (extensão) liga o aumento estilo Mac OS X ao passar o mouse:
   o ícone sob o ponteiro chega a 1,8x, os vizinhos crescem menos e se afastam, e
