@@ -106,7 +106,9 @@ calculado para a resolução do autor. No karamba-rs:
   **Mover para a esquerda/direita**. A lista fica em `~/.config/karamba-rs/<tema>.dock`
   (um ID por linha, editável à mão) e substitui os `DOCKAPP`; apague o arquivo para
   voltar à lista do tema. **Dock transparente** esmaece o painel/faixa até sumir e deixa só os
-  ícones (salvo como `dockTransparent` em `<tema>.rc`).
+  ícones (salvo como `dockTransparent` em `<tema>.rc`). **Tamanho dos ícones** (24–96 px)
+  e **Ampliação** (sem, até 2.4×) mudam com −/+ sem fechar o menu (`dockIconSize`,
+  `dockZoom`).
 - `ZOOM=1.8` no `IMAGE` (extensão) liga o aumento estilo Mac OS X ao passar o mouse:
   o ícone sob o ponteiro chega a 1,8x, os vizinhos crescem menos e se afastam, e
   tudo volta suavemente ao sair. `W`/`H` dão o tamanho em repouso (use imagens maiores,
