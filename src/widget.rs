@@ -414,10 +414,11 @@ impl Widget {
             let all = crate::apps::installed();
             let apps = crate::dock::resolve(&def, crate::position::dock_apps(&id).as_deref(), &all);
             theme.window.w = crate::dock::width(&def, apps.len());
+            let transparent = crate::position::load(&id).transparent;
             let icon_meters = dock_meters(
                 &def,
+                transparent,
                 &apps,
-                theme.window.w,
                 &mut images,
                 &source,
                 &mut meters,
@@ -431,6 +432,8 @@ impl Widget {
                 apps,
                 meters: icon_meters,
                 panel,
+                has_background: def.panel.is_some() || def.shelf.is_some(),
+                transparent,
             }
         });
         let zoom = zoom_row(&theme.window, &mut meters, zoomed);
@@ -830,13 +833,14 @@ impl Widget {
 /// Shelf and one icon + clickarea per application of a DOCK, after the theme's meters.
 fn dock_meters(
     def: &crate::theme::DockDef,
+    transparent: bool,
     apps: &[crate::apps::App],
-    width: i32,
     images: &mut ImageCache,
     source: &Source,
     meters: &mut Vec<Meter>,
     zoomed: &mut Vec<(usize, f32, Option<String>)>,
 ) -> Vec<usize> {
+    let width = crate::dock::width(def, apps.len());
     let mut icon_meters = Vec::with_capacity(apps.len());
     let meter = |x, y, w, h, state| Meter {
         x,
@@ -850,7 +854,7 @@ fn dock_meters(
     // Shelf and panel span the icons and margins, not the room kept for magnification.
     let pad = crate::dock::end_pad(def);
     let shelf_w = (width - 2 * pad).max(1);
-    if let Some(p) = &def.panel {
+    if let Some(p) = def.panel.as_ref().filter(|_| !transparent) {
         let (y, h) = (def.y - p.padding, def.icon_size + 2 * p.padding);
         if let Some(img) = crate::dock::panel_pixmap(p, shelf_w as u32, h as u32) {
             meters.push(meter(
@@ -871,6 +875,7 @@ fn dock_meters(
     if let Some(shelf) = def
         .shelf
         .as_ref()
+        .filter(|_| !transparent)
         .and_then(|p| images.get(source, p))
         .and_then(|img| crate::dock::stretch_shelf(&img, shelf_w as u32))
     {

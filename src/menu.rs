@@ -22,7 +22,13 @@ pub enum Action {
     Close,
     /// Opens the application picker of a dock.
     DockPick,
+    /// Asks to confirm removing dock item `.0`.
     DockRemove(usize),
+    /// Removes dock item `.0` (confirmed).
+    DockRemoveConfirmed(usize),
+    ToggleTransparent,
+    /// Closes the confirmation without doing anything.
+    Cancel,
     /// Moves dock item `.0` by `.1` places.
     DockMove(usize, isize),
     /// Appends a desktop entry to the dock (from the picker).
@@ -64,6 +70,8 @@ pub enum Press {
 pub struct DockEntries {
     pub item: Option<(usize, String)>,
     pub len: usize,
+    /// Whether the dock is transparent; `None` when it has no panel/shelf to hide.
+    pub transparent: Option<bool>,
 }
 
 /// Palette shared by the popups.
@@ -143,6 +151,27 @@ pub fn panel(pm: &mut Pixmap) {
     }
 }
 
+fn make_entry(
+    icons: &Icons,
+    label: String,
+    action: Action,
+    icon: &str,
+    enabled: bool,
+    separator_before: bool,
+) -> Entry {
+    Entry {
+        label,
+        action,
+        icon: icons
+            .load(&format!("{icon}-symbolic"), ICON as u32)
+            .or_else(|| icons.load(icon, ICON as u32))
+            .map(|i| tint(&i, TEXT)),
+        checked: None,
+        enabled,
+        separator_before,
+    }
+}
+
 /// Recolors a (symbolic) icon: its alpha with `c` as the colour.
 pub fn tint(img: &Pixmap, c: Color) -> Pixmap {
     let mut out = img.clone();
@@ -219,16 +248,8 @@ impl Menu {
         let pt = portuguese();
         let tr = |en: &str, pt_: &str| if pt { pt_.to_string() } else { en.to_string() };
         let icons = Icons::new();
-        let entry = |label, action, icon: &str, enabled, separator_before| Entry {
-            label,
-            action,
-            icon: icons
-                .load(&format!("{icon}-symbolic"), ICON as u32)
-                .or_else(|| icons.load(icon, ICON as u32))
-                .map(|i| tint(&i, TEXT)),
-            checked: None,
-            enabled,
-            separator_before,
+        let entry = |label, action, icon: &str, enabled, separator_before| {
+            make_entry(&icons, label, action, icon, enabled, separator_before)
         };
         let mut entries = Vec::new();
         let mut header = None;
@@ -265,6 +286,18 @@ impl Menu {
                 true,
                 d.item.is_some(),
             ));
+            if let Some(t) = d.transparent {
+                entries.push(Entry {
+                    checked: Some(t),
+                    ..entry(
+                        tr("Transparent Dock", "Dock transparente"),
+                        Action::ToggleTransparent,
+                        "view-reveal",
+                        true,
+                        false,
+                    )
+                });
+            }
         }
         entries.push(entry(
             tr("Update", "Atualizar"),
@@ -297,6 +330,48 @@ impl Menu {
             true,
             false,
         ));
+        Self::build(header, entries, text)
+    }
+
+    /// Second step of "Remove from Dock": the app's name and an explicit choice.
+    pub fn confirm_remove(k: usize, name: &str, text: &mut TextRenderer) -> Self {
+        let pt = portuguese();
+        let icons = Icons::new();
+        let (header, yes, no) = if pt {
+            (
+                format!("Remover “{name}” da dock?"),
+                "Sim, remover",
+                "Cancelar",
+            )
+        } else {
+            (
+                format!("Remove “{name}” from the Dock?"),
+                "Yes, remove",
+                "Cancel",
+            )
+        };
+        let entries = vec![
+            make_entry(
+                &icons,
+                yes.into(),
+                Action::DockRemoveConfirmed(k),
+                "user-trash",
+                true,
+                false,
+            ),
+            make_entry(
+                &icons,
+                no.into(),
+                Action::Cancel,
+                "window-close",
+                true,
+                false,
+            ),
+        ];
+        Self::build(Some(header), entries, text)
+    }
+
+    fn build(header: Option<String>, entries: Vec<Entry>, text: &mut TextRenderer) -> Self {
         let widest = text.font("Sans", false).map_or(160, |f| {
             entries
                 .iter()
@@ -491,6 +566,7 @@ mod tests {
         let dock = DockEntries {
             item: Some((0, "Arquivos".into())),
             len: 3,
+            transparent: Some(false),
         };
         let m = Menu::new(true, true, Some(dock), &mut text);
         let actions: Vec<_> = m
@@ -512,11 +588,32 @@ mod tests {
         let m = Menu::new(
             true,
             true,
-            Some(DockEntries { item: None, len: 3 }),
+            Some(DockEntries {
+                item: None,
+                len: 3,
+                transparent: None,
+            }),
             &mut text,
         );
         assert_eq!(m.header, None);
         assert_eq!(m.entries[0].action, Action::DockPick);
         assert_eq!(m.entries[1].action, Action::Update);
+    }
+
+    #[test]
+    fn removal_asks_first() {
+        let mut text = TextRenderer::default();
+        let m = Menu::confirm_remove(2, "Firefox", &mut text);
+        assert!(m.header.as_deref().is_some_and(|h| h.contains("Firefox")));
+        let mid = |i: usize| (10.0, (m.tops[i] + ROW_H / 2.0) as f64);
+        assert_eq!(
+            m.press(mid(0).0, mid(0).1),
+            Press::Close(Some(Action::DockRemoveConfirmed(2)))
+        );
+        assert_eq!(
+            m.press(mid(1).0, mid(1).1),
+            Press::Close(Some(Action::Cancel))
+        );
+        assert_eq!(m.key(&Key::Escape), Some(Press::Close(None)));
     }
 }

@@ -10,6 +10,8 @@ use crate::widget::Widget;
 pub struct Saved {
     pub pos: Option<(i32, i32)>,
     pub locked: Option<bool>,
+    /// Dock drawn without its panel or shelf (menu "Transparent Dock").
+    pub transparent: bool,
 }
 
 fn config_file(id: &str, ext: &str) -> Option<PathBuf> {
@@ -59,6 +61,7 @@ pub fn parse(text: &str) -> Saved {
     let mut section = "";
     let (mut x, mut y): (Option<i32>, Option<i32>) = (None, None);
     let mut locked = None;
+    let mut transparent = false;
     for line in text.lines().map(str::trim) {
         if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = s;
@@ -71,19 +74,27 @@ pub fn parse(text: &str) -> Saved {
             ("theme", "widgetPosX") => x = v.trim().parse().ok(),
             ("theme", "widgetPosY") => y = v.trim().parse().ok(),
             ("internal", "lockedPosition") => locked = Some(v.trim() == "true"),
+            ("internal", "dockTransparent") => transparent = v.trim() == "true",
             _ => {}
         }
     }
     Saved {
         pos: x.zip(y).map(|(x, y)| (x.max(0), y.max(0))),
         locked,
+        transparent,
     }
 }
 
 fn serialize(s: &Saved) -> String {
     let mut out = String::new();
+    if s.locked.is_some() || s.transparent {
+        out.push_str("[internal]\n");
+    }
     if let Some(l) = s.locked {
-        out.push_str(&format!("[internal]\nlockedPosition={l}\n"));
+        out.push_str(&format!("lockedPosition={l}\n"));
+    }
+    if s.transparent {
+        out.push_str("dockTransparent=true\n");
     }
     if let Some((x, y)) = s.pos {
         out.push_str(&format!("[theme]\nwidgetPosX={x}\nwidgetPosY={y}\n"));
@@ -128,6 +139,10 @@ pub fn save_locked(id: &str, locked: bool) {
     update(id, |s| s.locked = Some(locked));
 }
 
+pub fn save_transparent(id: &str, transparent: bool) {
+    update(id, |s| s.transparent = transparent);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,13 +150,14 @@ mod tests {
     #[test]
     fn parses_and_round_trips_both_sections() {
         let s = parse(
-            "[internal]\nwidgetPosX=1\nlockedPosition=true\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
+            "[internal]\nwidgetPosX=1\nlockedPosition=true\ndockTransparent=true\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
         );
         assert_eq!(
             s,
             Saved {
                 pos: Some((10, 0)),
-                locked: Some(true)
+                locked: Some(true),
+                transparent: true,
             }
         );
         assert_eq!(parse(&serialize(&s)), s);

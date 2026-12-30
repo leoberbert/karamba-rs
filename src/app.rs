@@ -399,6 +399,7 @@ impl<B: Backend> App<B> {
                 .dock_item_at(at.0, at.1)
                 .map(|k| (k, d.apps[k].name.clone())),
             len: d.apps.len(),
+            transparent: d.has_background.then_some(d.transparent),
         });
         let menu = Menu::new(v.locked, !v.widget.window.is_bar(), dock, &mut self.text);
         self.open_popup(i, at, Content::Menu(menu));
@@ -510,11 +511,30 @@ impl<B: Backend> App<B> {
                 self.open_popup(i, at, Content::Picker(Box::new(picker)));
             }
             Action::DockAdd(id) => edit_dock(self, &|ids| ids.push(id.clone())),
-            Action::DockRemove(k) => edit_dock(self, &|ids| {
+            Action::DockRemove(k) => {
+                let name = self.views[i]
+                    .widget
+                    .dock
+                    .as_ref()
+                    .and_then(|d| d.apps.get(k));
+                if let Some(name) = name.map(|a| a.name.clone()) {
+                    let menu = Menu::confirm_remove(k, &name, &mut self.text);
+                    self.open_popup(i, at, Content::Menu(menu));
+                }
+            }
+            Action::DockRemoveConfirmed(k) => edit_dock(self, &|ids| {
                 if k < ids.len() {
                     ids.remove(k);
                 }
             }),
+            Action::ToggleTransparent => {
+                let v = &mut self.views[i];
+                let on = v.widget.dock.as_ref().is_some_and(|d| !d.transparent);
+                position::save_transparent(&v.widget.id, on);
+                v.reload = true;
+                self.reload_marked();
+            }
+            Action::Cancel => {}
             Action::DockMove(k, by) => edit_dock(self, &|ids| {
                 let to = k as isize + by;
                 if k < ids.len() && (0..ids.len() as isize).contains(&to) {

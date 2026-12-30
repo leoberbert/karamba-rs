@@ -11,6 +11,9 @@ pub struct Dock {
     pub meters: Vec<usize>,
     /// Vertical extent (top, height) of the panel, which a bar must reserve too.
     pub panel: Option<(i32, i32)>,
+    /// The theme draws a panel or shelf, which the menu can switch off.
+    pub has_background: bool,
+    pub transparent: bool,
 }
 
 /// The panel behind the icons: rounded, translucent, with a faint light edge.
