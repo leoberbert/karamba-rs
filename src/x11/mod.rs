@@ -1160,6 +1160,13 @@ fn handle_event(app: &mut App, event: Event) {
                 _ => app.menu_press((e.event_x.into(), e.event_y.into())),
             }
         }
+        Event::ButtonRelease(e)
+            if e.detail != 4
+                && e.detail != 5
+                && app.menu_popup().is_some_and(|p| p.id == e.event) =>
+        {
+            app.menu_release((e.event_x.into(), e.event_y.into()));
+        }
         Event::ButtonPress(e) if e.detail == BUTTON_RIGHT => {
             if let Some(i) = view_of(app, e.event) {
                 app.open_menu(i, (e.event_x.into(), e.event_y.into()));

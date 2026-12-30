@@ -29,6 +29,8 @@ const TOOLTIP_DELAY: Duration = Duration::from_millis(700);
 const AUTOHIDE_DELAY: Duration = Duration::from_millis(1200);
 /// Wait for window moves to settle before an intellihide dock checks its cover.
 const COVER_SETTLE: Duration = Duration::from_millis(150);
+/// Time for the compositor to apply a widget's keyboard request before its picker opens.
+const KEYBOARD_SETTLE: Duration = Duration::from_millis(40);
 /// Half period of the picker's caret.
 const CARET_BLINK: Duration = Duration::from_millis(530);
 
@@ -124,6 +126,11 @@ pub trait Backend: Sized + 'static {
     /// Whether the menu can be drawn (Wayland waits for its configure).
     fn menu_ready(&self, popup: &Self::Popup) -> bool;
     fn present_menu(&mut self, popup: &mut Self::Popup, canvas: &Pixmap);
+    /// Lets `win` take the keyboard (or stops it); whether the compositor needs a moment
+    /// before a popup grab sees the change.
+    fn want_keyboard(&mut self, _win: &Self::Window, _on: bool) -> bool {
+        false
+    }
     /// Whether another window covers `area` (widget coordinates) of `win`; `None` when
     /// the backend cannot see other windows.
     fn covered(&mut self, _win: &Self::Window, _area: (i32, i32, i32, i32)) -> Option<bool> {
@@ -168,6 +175,11 @@ enum Content {
 }
 
 impl Content {
+    fn contains(&self, (x, y): (f64, f64)) -> bool {
+        let (w, h) = self.size();
+        x >= 0.0 && y >= 0.0 && x < f64::from(w) && y < f64::from(h)
+    }
+
     fn size(&self) -> (u32, u32) {
         match self {
             Content::Menu(m) => m.size(),
@@ -214,6 +226,8 @@ struct OpenMenu<P> {
     dirty: bool,
     /// The picker's caret timer.
     blink: Option<RegistrationToken>,
+    /// A button went down inside the menu; its release picks the entry.
+    pressed: bool,
 }
 
 pub struct ProgramResult {
@@ -514,8 +528,35 @@ impl<B: Backend> App<B> {
     }
 
     fn open_popup(&mut self, i: usize, at: (f64, f64), content: Content) {
-        let v = &self.views[i];
         let keyboard = matches!(content, Content::Picker(_));
+        // The compositor must see that the widget takes the keyboard before the popup's
+        // grab starts (niri picks the grab's keyboard focus then).
+        if keyboard && self.backend.want_keyboard(&self.views[i].win, true) {
+            let generation = self.views[i].generation;
+            let timer = Timer::from_duration(KEYBOARD_SETTLE);
+            let mut content = Some(content);
+            let _ = self
+                .handle
+                .insert_source(timer, move |_, _, app: &mut Self| {
+                    let Some(i) = app.views.iter().position(|v| v.generation == generation) else {
+                        return TimeoutAction::Drop;
+                    };
+                    match (content.take(), &app.menu) {
+                        (Some(c), None) => app.open_popup_now(i, at, c, keyboard),
+                        // Another menu opened meanwhile: give the keyboard back.
+                        _ => {
+                            app.backend.want_keyboard(&app.views[i].win, false);
+                        }
+                    }
+                    TimeoutAction::Drop
+                });
+            return;
+        }
+        self.open_popup_now(i, at, content, keyboard);
+    }
+
+    fn open_popup_now(&mut self, i: usize, at: (f64, f64), content: Content, keyboard: bool) {
+        let v = &self.views[i];
         let blink = keyboard
             .then(|| {
                 let generation = v.generation;
@@ -535,16 +576,21 @@ impl<B: Backend> App<B> {
                     .ok()
             })
             .flatten();
-        if let Some(popup) = self.backend.open_menu(&v.win, at, content.size(), keyboard) {
-            self.menu = Some(OpenMenu {
-                generation: v.generation,
-                at,
-                content,
-                popup,
-                dirty: true,
-                blink,
-            });
-        }
+        let Some(popup) = self.backend.open_menu(&v.win, at, content.size(), keyboard) else {
+            if keyboard {
+                self.backend.want_keyboard(&self.views[i].win, false);
+            }
+            return;
+        };
+        self.menu = Some(OpenMenu {
+            generation: self.views[i].generation,
+            at,
+            content,
+            popup,
+            dirty: true,
+            blink,
+            pressed: false,
+        });
     }
 
     /// Pointer over the menu (menu coordinates) or gone from it.
@@ -571,10 +617,26 @@ impl<B: Backend> App<B> {
         }
     }
 
-    /// A press while the menu is open: runs the entry under it and closes the menu, or
-    /// keeps it open (picker categories, separators).
+    /// A press while the menu is open: outside closes it; inside waits for the release,
+    /// like Qt and GTK menus. Acting on the press would leave the release to land where
+    /// the menu was, and wlroots compositors take that as a click outside a menu opened
+    /// meanwhile (the picker).
     pub fn menu_press(&mut self, at: (f64, f64)) {
         let Some(m) = &mut self.menu else { return };
+        if m.content.contains(at) {
+            m.pressed = true;
+        } else {
+            self.close_menu();
+        }
+    }
+
+    /// The release of a press inside the menu: runs the entry under it and closes the
+    /// menu, or keeps it open (picker categories, steppers, separators).
+    pub fn menu_release(&mut self, at: (f64, f64)) {
+        let Some(m) = &mut self.menu else { return };
+        if !std::mem::take(&mut m.pressed) || !m.content.contains(at) {
+            return;
+        }
         let press = m.content.press(at.0, at.1);
         self.menu_result(press);
     }

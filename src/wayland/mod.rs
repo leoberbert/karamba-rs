@@ -357,14 +357,6 @@ impl Backend for Wayland {
         keyboard: bool,
     ) -> Option<MenuPopup> {
         let xdg = self.xdg.as_ref()?;
-        // The search needs the keyboard: a grabbing popup only gets keyboard focus when
-        // its layer surface may have it. Exclusive (not on-demand) so the compositor
-        // hands it over without a click on the dock, committed before the popup exists.
-        if keyboard {
-            s.layer
-                .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
-            s.layer.commit();
-        }
         let positioner = menu_positioner(xdg, s, at, size)?;
         let surface = self.compositor.create_surface(&self.qh);
         let popup = Popup::from_surface(None, &positioner, &self.qh, surface, xdg).ok()?;
@@ -382,6 +374,19 @@ impl Backend for Wayland {
             keyboard: keyboard.then(|| s.layer.clone()),
             anchor: anchor_point(s, at),
         })
+    }
+
+    /// The search needs the keyboard: a grabbing popup only gets keyboard focus when its
+    /// layer surface may have it. Exclusive (not on-demand) so the compositor hands it
+    /// over without a click on the dock.
+    fn want_keyboard(&mut self, s: &Surface, on: bool) -> bool {
+        s.layer.set_keyboard_interactivity(if on {
+            KeyboardInteractivity::Exclusive
+        } else {
+            KeyboardInteractivity::None
+        });
+        s.layer.commit();
+        on
     }
 
     /// Under niri: whether one of its windows covers `area` on this surface's output.
@@ -581,6 +586,7 @@ fn handle_menu_pointer(app: &mut App, e: &PointerEvent) {
         PointerEventKind::Motion { .. } => app.menu_hover(Some(e.position)),
         PointerEventKind::Leave { .. } => app.menu_hover(None),
         PointerEventKind::Press { .. } => app.menu_press(e.position),
+        PointerEventKind::Release { .. } => app.menu_release(e.position),
         PointerEventKind::Axis { vertical, .. } => {
             // Wheel steps (value120, or the older discrete), else touchpad pixels.
             let rows = if vertical.value120 != 0 {
@@ -594,7 +600,6 @@ fn handle_menu_pointer(app: &mut App, e: &PointerEvent) {
                 app.menu_scroll(rows * 3);
             }
         }
-        _ => {}
     }
 }
 
