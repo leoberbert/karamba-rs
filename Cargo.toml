@@ -35,7 +35,7 @@ maintainer = "Leo Berbert"
 copyright = "karamba-rs authors; theme format by the SuperKaramba authors"
 section = "x11"
 priority = "optional"
-depends = "$auto, fontconfig"
+depends = "$auto, fontconfig, libxkbcommon0"
 extended-description = """\
 Runs classic SuperKaramba .theme/.skz widgets natively on Wayland compositors \
 that implement wlr-layer-shell (sway, niri, Hyprland, KWin, labwc, Wayfire) and on \

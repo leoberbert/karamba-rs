@@ -1,15 +1,62 @@
+<div align="center">
+
 # karamba-rs
 
-Reimplementação do **SuperKaramba** em Rust para **Wayland** e **X11**. Lê os mesmos
-arquivos `.theme` / `.skz` do original (KDE 3/4) e desenha cada widget numa superfície
-`wlr-layer-shell` (Wayland) ou numa janela dock (X11: XFCE, MATE, LXQt, Openbox...), com
-transparência real, sem Qt/GTK.
+**Os widgets do SuperKaramba de volta, no Wayland e no X11.**
 
-- Binário único (~2 MB), uma thread de eventos, ~8 MB de RSS com o tema de exemplo.
+Monitores de sistema e docks com os temas `.theme` de sempre, em Rust, leve e sem Qt/GTK
+
+![Rust](https://img.shields.io/badge/Rust-2024-4C566A?logo=rust&logoColor=white&labelColor=2E3440)
+![Wayland](https://img.shields.io/badge/Wayland-layer--shell-4C566A?logo=wayland&logoColor=white&labelColor=2E3440)
+![X11](https://img.shields.io/badge/X11-XFCE%20%C2%B7%20MATE-4C566A?logo=xdotorg&logoColor=white&labelColor=2E3440)
+![Debian](https://img.shields.io/badge/pacote-.deb-4C566A?logo=debian&logoColor=white&labelColor=2E3440)
+![Licença](https://img.shields.io/badge/Licen%C3%A7a-GPL--2.0--ou--posterior-4C566A?labelColor=2E3440)
+
+[Telas](#telas) · [A dock](#a-dock) · [Compilar](#compilar-arch-linux) · [Executar](#executar) · [Compatibilidade](#compatibilidade-com-o-formato-theme)
+
+</div>
+
+![Área de trabalho com o monitor lateral e a dock](docs/imagens/area-de-trabalho.webp)
+
+Reimplementação do **SuperKaramba** (KDE 3/4) em Rust. Lê os mesmos arquivos `.theme` /
+`.skz` do original e desenha cada widget numa superfície `wlr-layer-shell` (Wayland) ou
+numa janela dock (X11: XFCE, MATE, LXQt, Openbox...), com transparência real.
+
+- Binário único (~3,5 MB), uma thread de eventos, ~15 MB de RSS com os dois temas de
+  exemplo (monitor lateral e dock) rodando juntos.
 - Atualização guiada pelos `interval` dos sensores (timers alinhados entre si) e
   redesenho só quando algum valor muda.
 - Hot-reload ao salvar o tema; `SIGHUP` recarrega; `SIGINT`/`SIGTERM` encerram limpo
   (processos de sensores `program` são finalizados).
+- Menus e lista de aplicativos próprios, desenhados pelo karamba-rs, em português por
+  padrão.
+
+## Telas
+
+| | |
+| --- | --- |
+| ![Dock com o ícone do Firefox aumentado e o rótulo acima](docs/imagens/dock-zoom.webp) Aumento dos ícones ao passar o mouse | ![Menu da dock aberto sobre o ícone do Firefox](docs/imagens/menu.webp) Menu da dock (botão direito) |
+| ![Lista de aplicativos filtrada pela busca "any"](docs/imagens/adicionar.webp) Adicionar aplicativo, com busca | ![Monitor lateral com relógio, CPU, memória, discos e rede](docs/imagens/lateral.webp) Monitor lateral (`kurumin_classic`) |
+
+## A dock
+
+O tema `examples/kurumin_dock.theme` é uma dock de aplicativos centralizada na borda de
+baixo. Tudo se ajusta pelo botão direito, sem editar arquivos:
+
+| No menu | O que faz |
+| --- | --- |
+| **Adicionar aplicativo…** | lista todos os aplicativos instalados, por categoria; digite para buscar, ↑/↓ escolhe, Enter adiciona |
+| **Remover da dock** | remove o ícone clicado; o item fica vermelho e pede um segundo clique |
+| **Mover para a esquerda/direita** | muda a ordem dos ícones |
+| **Dock transparente** | esmaece o painel até sumir e deixa só os ícones |
+| **Ocultar automaticamente** | a dock desce para fora da tela após ~1 s sem uso e volta ao levar o mouse até a borda |
+| **Ocultar sob janelas** | *intellihide*, como no Ubuntu: só se esconde enquanto uma janela a cobre |
+| **Tamanho dos ícones** | de 24 a 96 px, com − e +, sem fechar o menu |
+| **Recarregar dock** / **Fechar dock** | relê o tema / fecha a dock (pede um segundo clique) |
+
+As escolhas ficam em `~/.config/karamba-rs/`: a lista de aplicativos em
+`kurumin_dock.dock` e as opções em `kurumin_dock.rc`. Detalhes de cada opção estão em
+[Docks](#docks-barra-central).
 
 ## Compilar (Arch Linux)
 
@@ -20,8 +67,9 @@ cargo test
 ```
 
 O binário fica em `target/release/karamba-rs`. Não há dependência de `libwayland` nem de
-`libX11`/`libxcb` (os dois clientes são Rust puro); em tempo de execução só é usado o
-`fc-match` (fontconfig) para resolver nomes de fonte.
+`libX11`/`libxcb` (os dois clientes são Rust puro). Em tempo de execução são usados o
+`fc-match` (fontconfig), para resolver nomes de fonte, e a `libxkbcommon`, para ler o
+teclado no Wayland (a busca da lista de aplicativos).
 
 ### Pacote .deb
 
@@ -30,8 +78,8 @@ cargo install cargo-deb
 cargo deb            # gera target/debian/karamba-rs_<versão>_amd64.deb
 ```
 
-O pacote instala `/usr/bin/karamba-rs` e o tema de exemplo em
-`/usr/share/karamba-rs/themes/`, e depende de `fontconfig`.
+O pacote instala `/usr/bin/karamba-rs` e os temas de exemplo em
+`/usr/share/karamba-rs/themes/`, e depende de `fontconfig` e `libxkbcommon0`.
 
 ## Executar
 
@@ -64,9 +112,11 @@ Widgets destravados são arrastados com o botão esquerdo; a posição fica em
 Apague o arquivo para voltar à posição do tema.
 
 O botão direito abre o menu do original: **Atualizar** (lê todos os sensores agora),
-**Posição travada** (salva como `[internal] lockedPosition` no mesmo `.rc`; desabilitado
-em barras), **Recarregar tema** e **Fechar este tema** (o programa termina com o último
-tema). "Configurar tema" (opções criadas por scripts Python) e "Para a área de trabalho"
+**Posição travada** (salva como `[internal] lockedPosition` no mesmo `.rc`; só aparece em
+widgets que podem ser arrastados, não em barras), **Recarregar tema** e **Fechar este
+tema** (o programa termina com o último tema). Nas docks eles se chamam **Recarregar
+dock** e **Fechar dock**. Os itens agem ao soltar o botão, como nos menus do Qt e do GTK;
+um clique fora do menu, inclusive na própria dock, só fecha o menu. "Configurar tema" (opções criadas por scripts Python) e "Para a área de trabalho"
 não existem aqui. `--locked`/`--unlocked` têm prioridade sobre o valor salvo. No Wayland
 o menu é um `xdg_popup` da superfície do widget; no X11, uma janela própria com o
 ponteiro capturado.
@@ -132,8 +182,8 @@ calculado para a resolução do autor. No karamba-rs:
 
 No original, o zoom das docks era feito por scripts Python; aqui ele é nativo (o
 algoritmo é o da dock do [Noctalia](https://github.com/noctalia-dev/noctalia), MIT:
-queda em cosseno² ao longo de 1,5 ícone, afastamento simétrico dos vizinhos e
-suavização independente da taxa de quadros). Lista de tarefas e bandeja do sistema
+queda em cosseno², aqui ao longo de 2,3 ícones para uma onda mais suave, afastamento
+simétrico dos vizinhos e suavização independente da taxa de quadros). Lista de tarefas e bandeja do sistema
 continuam sem suporte.
 
 ### Wayland
@@ -222,10 +272,12 @@ src/
   apps.rs, icons.rs  aplicativos instalados (.desktop) e tema de ícones (PNG/SVG via resvg)
   dock.rs, picker.rs DOCK: escolha dos aplicativos, lista "Adicionar aplicativo…"
   menu.rs            menu do botão direito
-  wayland/           layer-shell, wl_shm, ponteiro, arrasto
+  wayland/           layer-shell, wl_shm, ponteiro, teclado, arrasto;
+                     niri.rs: janelas do niri (IPC) para "Ocultar sob janelas"
   x11/               janelas dock (x11rb), struts, ARGB ou pseudo-transparência, SHAPE
   position.rs        posição salva (~/.config/karamba-rs/<tema>.rc)
   watch.rs           inotify para hot-reload
 examples/kurumin_classic.theme   monitor lateral de exemplo (+ imagens em kurumin_classic/)
-examples/kurumin_dock.theme      dock central inferior com lançadores (+ kurumin_dock/)
+examples/kurumin_dock.theme      dock central inferior de aplicativos instalados
+docs/imagens/                    capturas usadas neste README
 ```
