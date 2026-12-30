@@ -410,11 +410,29 @@ impl Widget {
             }
             meters.push(m);
         }
-        let dock = theme.dock.take().map(|def| {
+        let dock = theme.dock.take().map(|mut def| {
+            let saved = crate::position::load(&id);
+            let gap = theme.window.h - def.y - def.icon_size;
+            if let Some(v) = saved.icon_size {
+                def.icon_size = v.clamp(16, 128);
+            }
+            if let Some(v) = saved.zoom {
+                def.zoom = v.clamp(10, 30) as f32 / 10.0;
+            }
+            // A bottom bar keeps its gap to the screen edge and grows or shrinks upwards,
+            // keeping room for the magnified icons and their label.
+            if theme.window.bottombar && (saved.icon_size.is_some() || saved.zoom.is_some()) {
+                let pad = def.panel.as_ref().map_or(0, |p| p.padding);
+                let head =
+                    ((def.icon_size as f32 * (def.zoom - 1.0)).ceil() as i32 + 34).max(pad + 2);
+                def.shelf_y += head - def.y;
+                def.y = head;
+                theme.window.h = head + def.icon_size + gap.max(0);
+            }
             let all = crate::apps::installed();
             let apps = crate::dock::resolve(&def, crate::position::dock_apps(&id).as_deref(), &all);
             theme.window.w = crate::dock::width(&def, apps.len());
-            let transparent = crate::position::load(&id).transparent;
+            let transparent = saved.transparent;
             let (icon_meters, background) =
                 dock_meters(&def, &apps, &mut images, &source, &mut meters, &mut zoomed);
             let panel = def
@@ -428,6 +446,8 @@ impl Widget {
                 background,
                 transparent,
                 opacity: if transparent { 0.0 } else { 1.0 },
+                icon_size: def.icon_size,
+                zoom: (def.zoom * 10.0).round() as i32,
             }
         });
         let zoom = zoom_row(&theme.window, &mut meters, zoomed);

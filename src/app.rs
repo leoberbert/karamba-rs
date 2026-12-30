@@ -400,6 +400,7 @@ impl<B: Backend> App<B> {
                 .map(|k| (k, d.apps[k].name.clone())),
             len: d.apps.len(),
             transparent: (!d.background.is_empty()).then_some(d.transparent),
+            size: (d.icon_size, d.zoom),
         });
         let menu = Menu::new(v.locked, !v.widget.window.is_bar(), dock, &mut self.text);
         self.open_popup(i, at, Content::Menu(menu));
@@ -455,6 +456,20 @@ impl<B: Backend> App<B> {
         let Some(m) = &mut self.menu else { return };
         match press {
             Press::Stay => m.dirty = true,
+            // The action may reload the view (new generation): the menu follows it.
+            Press::Apply(action) => {
+                let (generation, at) = (m.generation, m.at);
+                let Some(i) = self.views.iter().position(|v| v.generation == generation) else {
+                    return;
+                };
+                let mut m = self.menu.take();
+                self.run_action(generation, at, action);
+                if let (Some(m), Some(v)) = (m.as_mut(), self.views.get(i)) {
+                    m.generation = v.generation;
+                    m.dirty = true;
+                }
+                self.menu = m;
+            }
             Press::Close(action) => {
                 let (generation, opened_at) = (m.generation, m.at);
                 self.close_menu();
@@ -516,6 +531,18 @@ impl<B: Backend> App<B> {
                     ids.remove(k);
                 }
             }),
+            Action::DockIconSize(px) => {
+                let v = &mut self.views[i];
+                position::save_dock_size(&v.widget.id, Some(px), None);
+                v.reload = true;
+                self.reload_marked();
+            }
+            Action::DockZoom(z) => {
+                let v = &mut self.views[i];
+                position::save_dock_size(&v.widget.id, None, Some(z));
+                v.reload = true;
+                self.reload_marked();
+            }
             Action::ToggleTransparent => {
                 let w = &mut self.views[i].widget;
                 if let Some(on) = w.dock.as_ref().map(|d| !d.transparent) {

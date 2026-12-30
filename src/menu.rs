@@ -25,6 +25,10 @@ pub enum Action {
     /// Removes dock item `.0` (after the second click on its entry).
     DockRemove(usize),
     ToggleTransparent,
+    /// Dock icon size in px.
+    DockIconSize(i32),
+    /// Dock magnification in tenths.
+    DockZoom(i32),
     /// Moves dock item `.0` by `.1` places.
     DockMove(usize, isize),
     /// Appends a desktop entry to the dock (from the picker).
@@ -60,6 +64,8 @@ pub enum Press {
     /// Inside, on nothing that acts (separator, disabled entry, picker category).
     Stay,
     Close(Option<Action>),
+    /// Runs the action and keeps the menu open (steppers).
+    Apply(Action),
 }
 
 /// Dock part of the menu: the application under the pointer and how many there are.
@@ -68,7 +74,50 @@ pub struct DockEntries {
     pub len: usize,
     /// Whether the dock is transparent; `None` when it has no panel/shelf to hide.
     pub transparent: Option<bool>,
+    /// Icon size (px) and magnification (tenths).
+    pub size: (i32, i32),
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StepKind {
+    IconSize,
+    Zoom,
+}
+
+/// A value changed with − and + at the end of the row.
+struct Stepper {
+    kind: StepKind,
+    value: i32,
+    min: i32,
+    max: i32,
+    step: i32,
+}
+
+impl Stepper {
+    fn action(&self) -> Action {
+        match self.kind {
+            StepKind::IconSize => Action::DockIconSize(self.value),
+            StepKind::Zoom => Action::DockZoom(self.value),
+        }
+    }
+
+    fn label(&self) -> String {
+        match self.kind {
+            StepKind::IconSize => format!("{} px", self.value),
+            StepKind::Zoom if self.value <= 10 => {
+                if portuguese() {
+                    "Sem".into()
+                } else {
+                    "Off".into()
+                }
+            }
+            StepKind::Zoom => format!("{:.1}×", self.value as f32 / 10.0),
+        }
+    }
+}
+
+const STEP_BTN: f32 = 22.0;
+const STEP_VALUE: f32 = 54.0;
 
 /// Palette shared by the popups.
 pub mod style {
@@ -167,6 +216,7 @@ fn make_entry(
         enabled,
         separator_before,
         confirm: None,
+        stepper: None,
     }
 }
 
@@ -218,6 +268,7 @@ struct Entry {
     separator_before: bool,
     /// Label of the second step: the first press only arms the entry.
     confirm: Option<String>,
+    stepper: Option<Stepper>,
 }
 
 const PAD: f32 = 6.0;
@@ -307,6 +358,39 @@ impl Menu {
                     )
                 });
             }
+            let (size, zoom) = d.size;
+            entries.push(Entry {
+                stepper: Some(Stepper {
+                    kind: StepKind::IconSize,
+                    value: size,
+                    min: 24,
+                    max: 96,
+                    step: 8,
+                }),
+                ..entry(
+                    tr("Icon Size", "Tamanho dos ícones"),
+                    Action::DockIconSize(size),
+                    "zoom-fit-best",
+                    true,
+                    true,
+                )
+            });
+            entries.push(Entry {
+                stepper: Some(Stepper {
+                    kind: StepKind::Zoom,
+                    value: zoom,
+                    min: 10,
+                    max: 24,
+                    step: 2,
+                }),
+                ..entry(
+                    tr("Magnification", "Ampliação"),
+                    Action::DockZoom(zoom),
+                    "zoom-in",
+                    true,
+                    false,
+                )
+            });
         }
         entries.push(entry(
             tr("Update", "Atualizar"),
@@ -367,7 +451,12 @@ impl Menu {
                 top
             })
             .collect();
-        let width = TEXT_X + widest as f32 + 22.0 + SWITCH.0 + 12.0;
+        let control = if entries.iter().any(|e| e.stepper.is_some()) {
+            2.0 * STEP_BTN + STEP_VALUE
+        } else {
+            SWITCH.0
+        };
+        let width = TEXT_X + widest as f32 + 22.0 + control + 12.0;
         Self {
             header,
             entries,
@@ -405,6 +494,28 @@ impl Menu {
     pub fn press(&mut self, x: f64, y: f64) -> Press {
         let inside = x >= 0.0 && y >= 0.0 && x < self.size.0 as f64 && y < self.size.1 as f64;
         match self.entry_at(x, y) {
+            Some(i) if self.entries[i].stepper.is_some() => {
+                let right = self.size.0 as f32 - PAD - 8.0;
+                let x = x as f32;
+                let Some(s) = &mut self.entries[i].stepper else {
+                    return Press::Stay;
+                };
+                let by = if x >= right - STEP_BTN {
+                    s.step
+                } else if x >= right - 2.0 * STEP_BTN - STEP_VALUE
+                    && x < right - STEP_BTN - STEP_VALUE
+                {
+                    -s.step
+                } else {
+                    return Press::Stay;
+                };
+                let next = (s.value + by).clamp(s.min, s.max);
+                if next == s.value {
+                    return Press::Stay;
+                }
+                s.value = next;
+                Press::Apply(s.action())
+            }
             Some(i) if self.entries[i].confirm.is_some() && self.armed != Some(i) => {
                 self.armed = Some(i);
                 Press::Stay
@@ -484,6 +595,53 @@ impl Menu {
                 color,
                 ALL,
             );
+            if let Some(st) = &e.stepper {
+                let right = w - PAD - 8.0;
+                let by = (ROW_H - 20.0) / 2.0;
+                let btn = |x: f32| RectF {
+                    x,
+                    y: top + by,
+                    w: STEP_BTN,
+                    h: 20.0,
+                };
+                let minus = btn(right - 2.0 * STEP_BTN - STEP_VALUE);
+                let plus = btn(right - STEP_BTN);
+                let bg = Color {
+                    a: 40,
+                    ..Color::WHITE
+                };
+                for (r, sign, can) in [
+                    (minus, "−", st.value > st.min),
+                    (plus, "+", st.value < st.max),
+                ] {
+                    fill_round(pm, r, 6.0, bg);
+                    let tw = text.width(&font, FONT_PX + 1.0, sign) as f32;
+                    let c = if can { Color::WHITE } else { DISABLED };
+                    text.draw(
+                        pm,
+                        &font,
+                        FONT_PX + 1.0,
+                        sign,
+                        (r.x + (r.w - tw) / 2.0).round() as i32,
+                        middle(top, ROW_H),
+                        c,
+                        ALL,
+                    );
+                }
+                let v = st.label();
+                let tw = text.width(&font, FONT_PX, &v) as f32;
+                let vx = right - STEP_BTN - STEP_VALUE + (STEP_VALUE - tw) / 2.0;
+                text.draw(
+                    pm,
+                    &font,
+                    FONT_PX,
+                    &v,
+                    vx.round() as i32,
+                    middle(top, ROW_H),
+                    color,
+                    ALL,
+                );
+            }
             if let Some(on) = e.checked {
                 let track = RectF {
                     x: w - PAD - 10.0 - SWITCH.0,
@@ -556,6 +714,7 @@ mod tests {
             item: Some((0, "Arquivos".into())),
             len: 3,
             transparent: Some(false),
+            size: (64, 18),
         };
         let m = Menu::new(true, true, Some(dock), &mut text);
         let actions: Vec<_> = m
@@ -581,12 +740,13 @@ mod tests {
                 item: None,
                 len: 3,
                 transparent: None,
+                size: (64, 18),
             }),
             &mut text,
         );
         assert_eq!(m.header, None);
         assert_eq!(m.entries[0].action, Action::DockPick);
-        assert_eq!(m.entries[1].action, Action::Update);
+        assert_eq!(m.entries[1].action, Action::DockIconSize(64));
     }
 
     #[test]
@@ -596,6 +756,7 @@ mod tests {
             item: Some((2, "Firefox".into())),
             len: 3,
             transparent: None,
+            size: (64, 18),
         };
         let mut m = Menu::new(true, true, Some(dock), &mut text);
         let mid = |m: &Menu, i: usize| (10.0, (m.tops[i] + ROW_H / 2.0) as f64);
@@ -610,6 +771,7 @@ mod tests {
                 item: Some((2, "Firefox".into())),
                 len: 3,
                 transparent: None,
+                size: (64, 18),
             }),
             &mut text,
         );
@@ -618,5 +780,34 @@ mod tests {
         m.hover(Some((x2, y2)));
         m.hover(Some((x, y)));
         assert_eq!(m.press(x, y), Press::Stay);
+    }
+
+    #[test]
+    fn steppers_apply_without_closing_and_stop_at_limits() {
+        let mut text = TextRenderer::default();
+        let dock = DockEntries {
+            item: None,
+            len: 3,
+            transparent: None,
+            size: (32, 18),
+        };
+        let mut m = Menu::new(true, true, Some(dock), &mut text);
+        let i = m
+            .entries
+            .iter()
+            .position(|e| e.action == Action::DockIconSize(32))
+            .unwrap();
+        let y = (m.tops[i] + ROW_H / 2.0) as f64;
+        let right = (m.size.0 as f32 - PAD - 8.0) as f64;
+        let minus = right - 2.0 * STEP_BTN as f64 - STEP_VALUE as f64 + 5.0;
+        assert_eq!(
+            m.press(right - 5.0, y),
+            Press::Apply(Action::DockIconSize(40))
+        );
+        assert_eq!(m.press(minus, y), Press::Apply(Action::DockIconSize(32)));
+        assert_eq!(m.press(minus, y), Press::Apply(Action::DockIconSize(24)));
+        assert_eq!(m.press(minus, y), Press::Stay);
+        // The label part of the row does nothing.
+        assert_eq!(m.press(20.0, y), Press::Stay);
     }
 }

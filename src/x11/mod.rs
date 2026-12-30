@@ -896,6 +896,11 @@ impl Backend for X11 {
             eprintln!("karamba-rs: cannot draw the menu: {e}");
             return;
         }
+        // A dock reloaded by the menu (icon size) is restacked: stay above it.
+        if p.mapped {
+            let above = ConfigureWindowAux::new().stack_mode(xproto::StackMode::ABOVE);
+            let _ = self.conn.configure_window(p.id, &above);
+        }
         if !p.mapped {
             p.mapped = true;
             let c = &self.conn;
