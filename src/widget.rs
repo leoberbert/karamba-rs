@@ -446,7 +446,9 @@ impl Widget {
                 meters: icon_meters,
                 panel,
                 background,
-                autohide: saved.autohide && theme.window.bottombar,
+                autohide: saved.hide != crate::position::DockHide::Off && theme.window.bottombar,
+                smart: saved.hide == crate::position::DockHide::Smart,
+                covered: false,
                 hidden: false,
                 hide: 0.0,
                 top: def.panel.as_ref().map_or(def.y, |p| def.y - p.padding),
@@ -833,11 +835,33 @@ impl Widget {
 
     /// Starts the auto-hide delay when the pointer is away; the serial to hide with.
     pub fn hide_request(&mut self) -> Option<u64> {
-        if self.pointer_in || !self.dock.as_ref().is_some_and(|d| d.autohide && !d.hidden) {
+        let hideable = |d: &crate::dock::Dock| d.autohide && !d.hidden && (!d.smart || d.covered);
+        if self.pointer_in || !self.dock.as_ref().is_some_and(hideable) {
             return None;
         }
         self.hide_serial += 1;
         Some(self.hide_serial)
+    }
+
+    /// Intellihide dock area (widget coordinates) checked against other windows.
+    pub fn smart_area(&self) -> Option<(i32, i32, i32, i32)> {
+        let d = self.dock.as_ref().filter(|d| d.autohide && d.smart)?;
+        Some((0, d.top, self.window.w, self.window.h - d.top))
+    }
+
+    /// A window started or stopped covering an intellihide dock. Returns whether the
+    /// dock came back (input region changed).
+    pub fn set_covered(&mut self, covered: bool) -> bool {
+        let Some(d) = self.dock.as_mut().filter(|d| d.smart) else {
+            return false;
+        };
+        d.covered = covered;
+        if covered || !d.hidden {
+            return false;
+        }
+        d.hidden = false;
+        self.dirty = true;
+        true
     }
 
     /// Slides the dock away if nothing happened since `hide_request`. Returns whether
@@ -846,7 +870,11 @@ impl Widget {
         if self.pointer_in || serial != self.hide_serial {
             return false;
         }
-        let Some(d) = self.dock.as_mut().filter(|d| d.autohide && !d.hidden) else {
+        let Some(d) = self
+            .dock
+            .as_mut()
+            .filter(|d| d.autohide && !d.hidden && (!d.smart || d.covered))
+        else {
             return false;
         };
         d.hidden = true;

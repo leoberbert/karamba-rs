@@ -62,6 +62,10 @@ x11rb::atom_manager! {
         _NET_WM_STRUT,
         _NET_WM_STRUT_PARTIAL,
         _XROOTPMAP_ID,
+        _NET_CLIENT_LIST,
+        _NET_CURRENT_DESKTOP,
+        _NET_WM_STATE_HIDDEN,
+        _NET_WM_WINDOW_TYPE_DESKTOP,
         ESETROOT_PMAP_ID,
     }
 }
@@ -188,8 +192,12 @@ impl X11 {
 
         conn.change_window_attributes(
             screen.root,
-            &ChangeWindowAttributesAux::new()
-                .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+            &ChangeWindowAttributesAux::new().event_mask(
+                EventMask::PROPERTY_CHANGE
+                        | EventMask::STRUCTURE_NOTIFY
+                        // Top-level windows moving, mapping, unmapping: intellihide.
+                        | EventMask::SUBSTRUCTURE_NOTIFY,
+            ),
         )?;
         let db = resource_manager::new_from_default(&conn)?;
         let handle = cursor::Handle::new(&conn, screen_num, &db)?.reply()?;
@@ -803,6 +811,55 @@ impl Backend for X11 {
         self.destroy(&win);
     }
 
+    /// Whether a normal window on the current desktop (EWMH client list) overlaps `area`.
+    fn covered(&mut self, win: &XWindow, area: (i32, i32, i32, i32)) -> Option<bool> {
+        let (c, a) = (&self.conn, &self.atoms);
+        let cardinals = |w: xproto::Window, prop: xproto::Atom, kind: AtomEnum| {
+            c.get_property(false, w, prop, kind, 0, 1024)
+                .ok()
+                .and_then(|r| r.reply().ok())
+                .and_then(|r| r.value32().map(Iterator::collect::<Vec<u32>>))
+                .unwrap_or_default()
+        };
+        let desktop = cardinals(self.root, a._NET_CURRENT_DESKTOP, AtomEnum::CARDINAL)
+            .first()
+            .copied();
+        let clients = cardinals(self.root, a._NET_CLIENT_LIST, AtomEnum::WINDOW);
+        if clients.is_empty() {
+            return None;
+        }
+        let (x0, y0) = (win.pos.0 + area.0, win.pos.1 + area.1);
+        Some(clients.into_iter().any(|w| {
+            if w == win.id {
+                return false;
+            }
+            let on_desktop = cardinals(w, a._NET_WM_DESKTOP, AtomEnum::CARDINAL)
+                .first()
+                .is_none_or(|&d| d == 0xFFFF_FFFF || Some(d) == desktop);
+            let state = cardinals(w, a._NET_WM_STATE, AtomEnum::ATOM);
+            let types = cardinals(w, a._NET_WM_WINDOW_TYPE, AtomEnum::ATOM);
+            let ignored = state.contains(&a._NET_WM_STATE_HIDDEN)
+                || types.contains(&a._NET_WM_WINDOW_TYPE_DOCK)
+                || types.contains(&a._NET_WM_WINDOW_TYPE_DESKTOP);
+            if !on_desktop || ignored {
+                return false;
+            }
+            let Some(g) = c.get_geometry(w).ok().and_then(|r| r.reply().ok()) else {
+                return false;
+            };
+            let Some(t) = c
+                .translate_coordinates(w, self.root, 0, 0)
+                .ok()
+                .and_then(|r| r.reply().ok())
+            else {
+                return false;
+            };
+            let (x, y) = (i32::from(t.dst_x), i32::from(t.dst_y));
+            let (w, h) = (i32::from(g.width), i32::from(g.height));
+            x < x0 + area.2 && x0 < x + w && y < y0 + area.3 && y0 < y + h
+        }))
+    }
+
     /// Opens at the pointer, flipped like a Qt menu when it would leave the monitor.
     fn open_menu(
         &mut self,
@@ -1163,6 +1220,20 @@ fn handle_event(app: &mut App, event: Event) {
                 }
             }
         }
+        Event::PropertyNotify(e)
+            if e.window == app.backend.root
+                && (e.atom == app.backend.atoms._NET_CLIENT_LIST
+                    || e.atom == app.backend.atoms._NET_CURRENT_DESKTOP) =>
+        {
+            app.windows_changed();
+        }
+        Event::ConfigureNotify(e)
+            if e.event == app.backend.root && e.window != app.backend.root =>
+        {
+            app.windows_changed();
+        }
+        Event::MapNotify(e) if e.event == app.backend.root => app.windows_changed(),
+        Event::UnmapNotify(e) if e.event == app.backend.root => app.windows_changed(),
         Event::ConfigureNotify(e) if e.window == app.backend.root => {
             let size = (i32::from(e.width), i32::from(e.height));
             if size != app.backend.root_size {

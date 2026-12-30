@@ -19,6 +19,9 @@ pub struct Dock {
     pub icon_size: i32,
     /// Auto-hide: slides below the screen edge when unused.
     pub autohide: bool,
+    /// Intellihide: hides only while a window covers the dock.
+    pub smart: bool,
+    pub covered: bool,
     /// Target of the slide, and how far it got (0 shown, 1 hidden).
     pub hidden: bool,
     pub hide: f32,

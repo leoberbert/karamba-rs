@@ -110,7 +110,13 @@ calculado para a resolução do autor. No karamba-rs:
   muda com −/+ sem fechar o menu (`dockIconSize`); a ampliação vem do `ZOOM` do tema.
   **Ocultar automaticamente** desce a dock para fora da tela após ~1 s
   sem uso (fica só um traço na borda) e ela volta ao levar o mouse até a borda; com isso
-  as janelas usam a tela inteira (`dockAutoHide`).
+  as janelas usam a tela inteira (`dockAutoHide=true`). **Ocultar sob janelas**
+  (*intellihide*, como no Ubuntu) só a esconde enquanto uma janela a cobre
+  (`dockAutoHide=smart`): no X11 pela posição de cada janela da área de trabalho atual;
+  no niri, pelo canal de eventos dele (`$NIRI_SOCKET`), qualquer janela lado a lado da
+  área de trabalho visível conta (o niri não informa onde elas estão) e as flutuantes
+  contam quando estão sobre a dock. Em outros compositores Wayland vale como ocultar
+  automaticamente. **Fechar dock** também pede um segundo clique.
 - `ZOOM=1.8` no `IMAGE` (extensão) liga o aumento estilo Mac OS X ao passar o mouse:
   o ícone sob o ponteiro chega a 1,8x, os vizinhos crescem menos e se afastam, e
   tudo volta suavemente ao sair. `W`/`H` dão o tamanho em repouso (use imagens maiores,

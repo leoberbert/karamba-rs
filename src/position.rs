@@ -15,7 +15,18 @@ pub struct Saved {
     /// Dock icon size (px) chosen in the menu.
     pub icon_size: Option<i32>,
     /// Dock slides away when unused (menu "Auto-hide").
-    pub autohide: bool,
+    pub hide: DockHide,
+}
+
+/// How a dock gets out of the way (menu "Auto-hide" / "Hide Under Windows").
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DockHide {
+    #[default]
+    Off,
+    /// Slides away when unused, comes back at the screen edge.
+    Auto,
+    /// Intellihide: also stays while no window covers it.
+    Smart,
 }
 
 fn config_file(id: &str, ext: &str) -> Option<PathBuf> {
@@ -66,7 +77,7 @@ pub fn parse(text: &str) -> Saved {
     let (mut x, mut y): (Option<i32>, Option<i32>) = (None, None);
     let mut locked = None;
     let mut transparent = false;
-    let mut autohide = false;
+    let mut hide = DockHide::Off;
     let mut icon_size = None;
     for line in text.lines().map(str::trim) {
         if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
@@ -82,7 +93,13 @@ pub fn parse(text: &str) -> Saved {
             ("internal", "lockedPosition") => locked = Some(v.trim() == "true"),
             ("internal", "dockTransparent") => transparent = v.trim() == "true",
             ("internal", "dockIconSize") => icon_size = v.trim().parse().ok(),
-            ("internal", "dockAutoHide") => autohide = v.trim() == "true",
+            ("internal", "dockAutoHide") => {
+                hide = match v.trim() {
+                    "true" => DockHide::Auto,
+                    "smart" => DockHide::Smart,
+                    _ => DockHide::Off,
+                }
+            }
             _ => {}
         }
     }
@@ -91,13 +108,13 @@ pub fn parse(text: &str) -> Saved {
         locked,
         transparent,
         icon_size,
-        autohide,
+        hide,
     }
 }
 
 fn serialize(s: &Saved) -> String {
     let mut out = String::new();
-    if s.locked.is_some() || s.transparent || s.icon_size.is_some() || s.autohide {
+    if s.locked.is_some() || s.transparent || s.icon_size.is_some() || s.hide != DockHide::Off {
         out.push_str("[internal]\n");
     }
     if let Some(l) = s.locked {
@@ -109,8 +126,10 @@ fn serialize(s: &Saved) -> String {
     if let Some(v) = s.icon_size {
         out.push_str(&format!("dockIconSize={v}\n"));
     }
-    if s.autohide {
-        out.push_str("dockAutoHide=true\n");
+    match s.hide {
+        DockHide::Off => {}
+        DockHide::Auto => out.push_str("dockAutoHide=true\n"),
+        DockHide::Smart => out.push_str("dockAutoHide=smart\n"),
     }
     if let Some((x, y)) = s.pos {
         out.push_str(&format!("[theme]\nwidgetPosX={x}\nwidgetPosY={y}\n"));
@@ -159,8 +178,8 @@ pub fn save_icon_size(id: &str, px: i32) {
     update(id, |s| s.icon_size = Some(px));
 }
 
-pub fn save_autohide(id: &str, on: bool) {
-    update(id, |s| s.autohide = on);
+pub fn save_hide(id: &str, hide: DockHide) {
+    update(id, |s| s.hide = hide);
 }
 
 pub fn save_transparent(id: &str, transparent: bool) {
@@ -174,7 +193,7 @@ mod tests {
     #[test]
     fn parses_and_round_trips_both_sections() {
         let s = parse(
-            "[internal]\nwidgetPosX=1\nlockedPosition=true\ndockTransparent=true\ndockIconSize=48\ndockAutoHide=true\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
+            "[internal]\nwidgetPosX=1\nlockedPosition=true\ndockTransparent=true\ndockIconSize=48\ndockAutoHide=smart\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
         );
         assert_eq!(
             s,
@@ -183,7 +202,7 @@ mod tests {
                 locked: Some(true),
                 transparent: true,
                 icon_size: Some(48),
-                autohide: true,
+                hide: DockHide::Smart,
             }
         );
         assert_eq!(parse(&serialize(&s)), s);

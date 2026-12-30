@@ -27,6 +27,8 @@ const RELOAD_DEBOUNCE: Duration = Duration::from_millis(200);
 const TOOLTIP_DELAY: Duration = Duration::from_millis(700);
 /// Unused time before an auto-hiding dock slides away.
 const AUTOHIDE_DELAY: Duration = Duration::from_millis(1200);
+/// Wait for window moves to settle before an intellihide dock checks its cover.
+const COVER_SETTLE: Duration = Duration::from_millis(150);
 /// Half period of the picker's caret.
 const CARET_BLINK: Duration = Duration::from_millis(530);
 
@@ -122,6 +124,11 @@ pub trait Backend: Sized + 'static {
     /// Whether the menu can be drawn (Wayland waits for its configure).
     fn menu_ready(&self, popup: &Self::Popup) -> bool;
     fn present_menu(&mut self, popup: &mut Self::Popup, canvas: &Pixmap);
+    /// Whether another window covers `area` (widget coordinates) of `win`; `None` when
+    /// the backend cannot see other windows.
+    fn covered(&mut self, _win: &Self::Window, _area: (i32, i32, i32, i32)) -> Option<bool> {
+        None
+    }
     /// Puts an open menu back at `at` after its window moved (X11 menus sit on the root
     /// window and never move).
     fn move_menu(
@@ -225,6 +232,8 @@ pub struct App<B: Backend> {
     timers: HashMap<i32, RegistrationToken>,
     reload_timer: Option<RegistrationToken>,
     frame_timer: bool,
+    /// Debounce of `windows_changed`.
+    covered_timer: bool,
     program_tx: channel::Sender<ProgramResult>,
     program_rx: Option<Channel<ProgramResult>>,
     running: Running,
@@ -264,6 +273,7 @@ impl<B: Backend> App<B> {
             timers: HashMap::new(),
             reload_timer: None,
             frame_timer: false,
+            covered_timer: false,
             program_tx,
             program_rx: Some(program_rx),
             running: Running::default(),
@@ -373,6 +383,12 @@ impl<B: Backend> App<B> {
     /// Left-button press at widget coordinates: runs the click area's command, otherwise
     /// returns whether the widget may be dragged.
     pub fn press(&mut self, i: usize, x: f64, y: f64) -> bool {
+        // With a menu open, a click on the widget only closes it (the popup grab
+        // delivers presses on our own surfaces here instead of dismissing the menu).
+        if self.menu.is_some() {
+            self.close_menu();
+            return false;
+        }
         let v = &mut self.views[i];
         v.widget.hide_tip();
         if let Some(cmd) = v.widget.click_at(x, y) {
@@ -429,6 +445,40 @@ impl<B: Backend> App<B> {
             });
     }
 
+    /// Other windows moved, opened, closed or changed workspace: intellihide docks check
+    /// again whether one covers them, once things settle.
+    pub fn windows_changed(&mut self) {
+        if self.covered_timer {
+            return;
+        }
+        self.covered_timer = self
+            .handle
+            .insert_source(
+                Timer::from_duration(COVER_SETTLE),
+                |_, _, app: &mut Self| {
+                    app.covered_timer = false;
+                    app.update_covered();
+                    TimeoutAction::Drop
+                },
+            )
+            .is_ok();
+    }
+
+    fn update_covered(&mut self) {
+        for i in 0..self.views.len() {
+            let v = &mut self.views[i];
+            let Some(area) = v.widget.smart_area() else {
+                continue;
+            };
+            // A backend that cannot see other windows behaves like plain auto-hide.
+            let covered = self.backend.covered(&v.win, area).unwrap_or(true);
+            if v.widget.set_covered(covered) {
+                self.backend.set_input(&mut v.win, &v.widget, &self.opts);
+            }
+            self.arm_autohide(i);
+        }
+    }
+
     /// Starts the auto-hide delay of view `i` (opened, reloaded, menu closed).
     fn arm_autohide(&mut self, i: usize) {
         if let Some(serial) = self.views[i].widget.hide_request() {
@@ -449,7 +499,15 @@ impl<B: Backend> App<B> {
             len: d.apps.len(),
             transparent: (!d.background.is_empty()).then_some(d.transparent),
             icon_size: d.icon_size,
-            autohide: v.widget.window.bottombar.then_some(d.autohide),
+            autohide: v
+                .widget
+                .window
+                .bottombar
+                .then_some(match (d.autohide, d.smart) {
+                    (false, _) => position::DockHide::Off,
+                    (true, false) => position::DockHide::Auto,
+                    (true, true) => position::DockHide::Smart,
+                }),
         });
         let menu = Menu::new(v.locked, !v.widget.window.is_bar(), dock, &mut self.text);
         self.open_popup(i, at, Content::Menu(menu));
@@ -631,10 +689,9 @@ impl<B: Backend> App<B> {
                 v.reload = true;
                 self.reload_marked();
             }
-            Action::ToggleAutoHide => {
+            Action::SetHide(mode) => {
                 let v = &mut self.views[i];
-                let on = v.widget.dock.as_ref().is_some_and(|d| !d.autohide);
-                position::save_autohide(&v.widget.id, on);
+                position::save_hide(&v.widget.id, mode);
                 v.reload = true;
                 self.reload_marked();
             }
@@ -667,7 +724,13 @@ impl<B: Backend> App<B> {
                 self.views[i].reload = true;
                 self.reload_marked();
             }
-            Action::Close => self.remove_view(i),
+            Action::Close => {
+                eprintln!(
+                    "karamba-rs: closed {} from its menu",
+                    self.views[i].widget.id
+                );
+                self.remove_view(i);
+            }
         }
     }
 
@@ -706,6 +769,7 @@ impl<B: Backend> App<B> {
             reload: false,
         });
         self.arm_autohide(self.views.len() - 1);
+        self.windows_changed();
     }
 
     fn spawn_jobs(&self, generation: u64, dir: &Path, jobs: Vec<Job>) {
@@ -867,6 +931,7 @@ impl<B: Backend> App<B> {
             self.spawn_jobs(generation, &v.widget.dir, jobs);
             self.arm_autohide(i);
         }
+        self.windows_changed();
         self.sync_timers();
     }
 

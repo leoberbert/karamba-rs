@@ -25,7 +25,8 @@ pub enum Action {
     /// Removes dock item `.0` (after the second click on its entry).
     DockRemove(usize),
     ToggleTransparent,
-    ToggleAutoHide,
+    /// How the dock hides (`Off` turns a mode off).
+    SetHide(crate::position::DockHide),
     /// Dock icon size in px.
     DockIconSize(i32),
     /// Moves dock item `.0` by `.1` places.
@@ -75,8 +76,8 @@ pub struct DockEntries {
     pub transparent: Option<bool>,
     /// Icon size (px).
     pub icon_size: i32,
-    /// Auto-hide state; `None` where the dock cannot hide (not a bottom bar).
-    pub autohide: Option<bool>,
+    /// Hiding mode; `None` where the dock cannot hide (not a bottom bar).
+    pub autohide: Option<crate::position::DockHide>,
 }
 
 /// A value changed with − and + at the end of the row (icon size in px).
@@ -339,17 +340,29 @@ impl Menu {
                     )
                 });
             }
-            if let Some(on) = d.autohide {
-                entries.push(Entry {
-                    checked: Some(on),
-                    ..entry(
+            if let Some(mode) = d.autohide {
+                use crate::position::DockHide;
+                // Two switches, at most one on: each turns the other mode off.
+                let modes = [
+                    (
+                        DockHide::Auto,
                         tr("Auto-hide", "Ocultar automaticamente"),
-                        Action::ToggleAutoHide,
                         "go-bottom",
-                        true,
-                        false,
-                    )
-                });
+                    ),
+                    (
+                        DockHide::Smart,
+                        tr("Hide Under Windows", "Ocultar sob janelas"),
+                        "window-new",
+                    ),
+                ];
+                for (m, label, icon) in modes {
+                    let on = mode == m;
+                    let next = if on { DockHide::Off } else { m };
+                    entries.push(Entry {
+                        checked: Some(on),
+                        ..entry(label, Action::SetHide(next), icon, true, false)
+                    });
+                }
             }
             let size = d.icon_size;
             entries.push(Entry {
@@ -388,20 +401,25 @@ impl Menu {
                 )
             });
         }
+        let is_dock = dock.is_some();
+        let (reload, close) = match (is_dock, pt) {
+            (true, true) => ("Recarregar dock", "Fechar dock"),
+            (true, false) => ("Reload Dock", "Close Dock"),
+            (false, true) => ("Recarregar tema", "Fechar este tema"),
+            (false, false) => ("Reload Theme", "Close This Theme"),
+        };
         entries.push(entry(
-            tr("Reload Theme", "Recarregar tema"),
+            reload.into(),
             Action::Reload,
             "document-revert",
             true,
             true,
         ));
-        entries.push(entry(
-            tr("Close This Theme", "Fechar este tema"),
-            Action::Close,
-            "window-close",
-            true,
-            false,
-        ));
+        // Closing a dock removes it from the screen until the next start: confirm.
+        entries.push(Entry {
+            confirm: is_dock.then(|| tr("Click to close the Dock", "Clique para fechar a dock")),
+            ..entry(close.into(), Action::Close, "window-close", true, false)
+        });
         Self::build(header, entries, text)
     }
 
@@ -790,5 +808,26 @@ mod tests {
         assert_eq!(m.press(minus, y), Press::Stay);
         // The label part of the row does nothing.
         assert_eq!(m.press(20.0, y), Press::Stay);
+    }
+
+    #[test]
+    fn closing_a_dock_asks_twice_and_themes_close_at_once() {
+        let mut text = TextRenderer::default();
+        let dock = DockEntries {
+            item: None,
+            len: 3,
+            transparent: None,
+            icon_size: 64,
+            autohide: None,
+        };
+        let mut m = Menu::new(true, true, Some(dock), &mut text);
+        let last = m.entries.len() - 1;
+        let at = (10.0, (m.tops[last] + ROW_H / 2.0) as f64);
+        assert_eq!(m.press(at.0, at.1), Press::Stay);
+        assert_eq!(m.press(at.0, at.1), Press::Close(Some(Action::Close)));
+        let mut m = Menu::new(true, true, None, &mut text);
+        let last = m.entries.len() - 1;
+        let at = (10.0, (m.tops[last] + ROW_H / 2.0) as f64);
+        assert_eq!(m.press(at.0, at.1), Press::Close(Some(Action::Close)));
     }
 }

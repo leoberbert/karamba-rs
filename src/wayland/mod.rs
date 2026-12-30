@@ -41,6 +41,8 @@ use crate::render;
 use crate::theme::WindowCfg;
 use crate::widget::Widget;
 
+mod niri;
+
 type App = app::App<Wayland>;
 
 const BTN_LEFT: u32 = 0x110;
@@ -194,6 +196,8 @@ pub struct Wayland {
     pointer_serial: u32,
     /// Serial of the last button press, for the menu's grab.
     press_serial: u32,
+    /// niri's windows, for intellihide docks.
+    niri: Option<niri::Niri>,
     shape: Option<Shape>,
 }
 
@@ -247,9 +251,11 @@ pub fn run(themes: Vec<PathBuf>, opts: Options) -> Result<(), Box<dyn Error>> {
         shape_device: None,
         pointer_serial: 0,
         press_serial: 0,
+        niri: None,
         shape: None,
     };
     let mut app = App::new(backend, opts, &event_loop);
+    app.backend.niri = niri::Niri::start(&app.handle);
     // Output names are needed for --output.
     queue.roundtrip(&mut app)?;
     WaylandSource::new(conn, queue)
@@ -365,6 +371,42 @@ impl Backend for Wayland {
             configured: false,
             keyboard: keyboard.then(|| s.layer.clone()),
         })
+    }
+
+    /// Under niri: whether one of its windows covers `area` on this surface's output.
+    fn covered(&mut self, s: &Surface, area: (i32, i32, i32, i32)) -> Option<bool> {
+        let niri = self.niri.as_ref()?;
+        let output = s.output.clone().or_else(|| self.outputs.outputs().next())?;
+        let info = self.outputs.info(&output)?;
+        let (ow, oh) = info.logical_size?;
+        // Where the surface sits on the output, from its anchors and margins.
+        let p = &s.placement;
+        let (w, h) = (s.size.0 as i32, s.size.1 as i32);
+        let [t, r, b, l] = p.margin;
+        let along = |out: i32, len: i32, lo: (bool, i32), hi: (bool, i32)| match (lo.0, hi.0) {
+            (true, false) => lo.1,
+            (false, true) => out - len - hi.1,
+            _ => (out - len) / 2 + (lo.1 - hi.1) / 2,
+        };
+        let x = along(
+            ow,
+            w,
+            (p.anchor.contains(Anchor::LEFT), l),
+            (p.anchor.contains(Anchor::RIGHT), r),
+        );
+        let y = along(
+            oh,
+            h,
+            (p.anchor.contains(Anchor::TOP), t),
+            (p.anchor.contains(Anchor::BOTTOM), b),
+        );
+        let rect = (
+            f64::from(x + p.offset.0 + area.0),
+            f64::from(y + p.offset.1 + area.1),
+            f64::from(area.2),
+            f64::from(area.3),
+        );
+        Some(niri.covered(info.name.as_deref(), rect))
     }
 
     /// xdg_popup.reposition (version 3) against the surface's new geometry.
@@ -710,6 +752,10 @@ impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         // remove_view also closes a menu that belongs to the surface.
         if let Some(i) = view_of(self, layer.wl_surface()) {
+            eprintln!(
+                "karamba-rs: the compositor closed {}",
+                self.views[i].widget.id
+            );
             self.remove_view(i);
         }
     }
