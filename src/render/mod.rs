@@ -144,7 +144,7 @@ fn draw_scaled(pm: &mut Pixmap, img: &Pixmap, r: RectF, quality: FilterQuality) 
     pm.draw_pixmap(0, 0, img.as_ref(), &paint, t, None);
 }
 
-fn rounded_rect(r: RectF, radius: f32) -> Option<Path> {
+pub fn rounded_rect(r: RectF, radius: f32) -> Option<Path> {
     let k = radius.min(r.w / 2.0).min(r.h / 2.0);
     let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.w, r.y + r.h);
     let mut pb = PathBuilder::new();

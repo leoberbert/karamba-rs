@@ -230,6 +230,14 @@ pub struct Theme {
     pub dock: Option<DockDef>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockPanel {
+    pub color: Color,
+    pub radius: i32,
+    /// Space between the panel's edge and the icons.
+    pub padding: i32,
+}
+
 /// Extension `DOCK`: a row of installed applications with their own icons.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DockDef {
@@ -242,6 +250,8 @@ pub struct DockDef {
     /// Band stretched across the dock (its ends keep their shape).
     pub shelf: Option<String>,
     pub shelf_y: i32,
+    /// Rounded translucent panel behind the icons, as in Noctalia's dock.
+    pub panel: Option<DockPanel>,
     /// `DOCKAPP IDS="a b c"`: for each slot, the first installed desktop entry is used.
     pub slots: Vec<Vec<String>>,
 }

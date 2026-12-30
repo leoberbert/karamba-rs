@@ -423,9 +423,14 @@ impl Widget {
                 &mut meters,
                 &mut zoomed,
             );
+            let panel = def
+                .panel
+                .as_ref()
+                .map(|p| (def.y - p.padding, def.icon_size + 2 * p.padding));
             crate::dock::Dock {
                 apps,
                 meters: icon_meters,
+                panel,
             }
         });
         let zoom = zoom_row(&theme.window, &mut meters, zoomed);
@@ -759,8 +764,16 @@ impl Widget {
     /// for magnified icons.
     pub fn reserve(&self) -> i32 {
         let cfg = &self.window;
+        let panel = self.dock.as_ref().and_then(|d| d.panel);
         match &self.zoom {
-            Some(z) => z.reserve(),
+            Some(z) => {
+                let depth = match (panel, z.edge()) {
+                    (Some((y, _)), Edge::Bottom) => cfg.h - y,
+                    (Some((y, h)), Edge::Top) => y + h,
+                    _ => 0,
+                };
+                z.reserve().max(depth)
+            }
             None if cfg.leftbar || cfg.rightbar => cfg.w,
             None => cfg.h,
         }
@@ -834,17 +847,38 @@ fn dock_meters(
         hidden: false,
         state,
     };
+    // Shelf and panel span the icons and margins, not the room kept for magnification.
+    let pad = crate::dock::end_pad(def);
+    let shelf_w = (width - 2 * pad).max(1);
+    if let Some(p) = &def.panel {
+        let (y, h) = (def.y - p.padding, def.icon_size + 2 * p.padding);
+        if let Some(img) = crate::dock::panel_pixmap(p, shelf_w as u32, h as u32) {
+            meters.push(meter(
+                pad,
+                y,
+                shelf_w,
+                h,
+                State::Image {
+                    path: String::new(),
+                    img: Some(Rc::new(img)),
+                    zoomed: false,
+                    tooltip: None,
+                    roll: None,
+                },
+            ));
+        }
+    }
     if let Some(shelf) = def
         .shelf
         .as_ref()
         .and_then(|p| images.get(source, p))
-        .and_then(|img| crate::dock::stretch_shelf(&img, width.max(1) as u32))
+        .and_then(|img| crate::dock::stretch_shelf(&img, shelf_w as u32))
     {
         let h = shelf.height() as i32;
         meters.push(meter(
-            0,
+            pad,
             def.shelf_y,
-            width,
+            shelf_w,
             h,
             State::Image {
                 path: String::new(),

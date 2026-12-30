@@ -3,27 +3,22 @@
 
 use std::collections::HashMap;
 
-use tiny_skia::{Paint, Pixmap, PixmapPaint, Rect, Transform};
+use tiny_skia::Pixmap;
 
 use crate::apps::App;
 use crate::icons::Icons;
-use crate::menu::{Action, Press};
+use crate::menu::style::*;
+use crate::menu::{ALL, Action, Press, fill_round, icon, panel};
 use crate::render::text::{ClipRect, TextRenderer};
 use crate::theme::Color;
+use crate::zoom::RectF;
 
-pub const SIZE: (u32, u32) = (500, 420);
-const CAT_W: f32 = 160.0;
-const TITLE_H: f32 = 34.0;
-const ROW_H: f32 = 36.0;
-const ICON: u32 = 24;
-const FONT_PX: f32 = 13.0;
-
-const BG: Color = Color::rgb(246, 246, 246);
-const SIDE: Color = Color::rgb(232, 232, 232);
-const BORDER: Color = Color::rgb(160, 160, 160);
-const FG: Color = Color::rgb(30, 30, 30);
-const MUTED: Color = Color::rgb(120, 120, 120);
-const HIGHLIGHT: Color = Color::rgb(67, 141, 214);
+pub const SIZE: (u32, u32) = (520, 440);
+const CAT_W: f32 = 170.0;
+const TITLE_H: f32 = 46.0;
+const ROW_H: f32 = 40.0;
+const ICON: u32 = 28;
+const PAD: f32 = 8.0;
 
 /// (English, Portuguese, freedesktop main categories); the first one lists everything.
 const CATEGORIES: [(&str, &str, &[&str]); 9] = [
@@ -65,20 +60,8 @@ pub struct Picker {
     cache: HashMap<String, Option<Pixmap>>,
 }
 
-fn paint(c: Color) -> Paint<'static> {
-    let mut p = Paint::default();
-    p.set_color(tiny_skia::Color::from_rgba8(c.r, c.g, c.b, c.a));
-    p
-}
-
-fn fill(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Color) {
-    if let Some(r) = Rect::from_xywh(x, y, w, h) {
-        pm.fill_rect(r, &paint(c), Transform::identity(), None);
-    }
-}
-
 fn rows_visible() -> usize {
-    ((SIZE.1 as f32 - TITLE_H) / ROW_H) as usize
+    ((SIZE.1 as f32 - TITLE_H - PAD) / ROW_H) as usize
 }
 
 impl Picker {
@@ -163,59 +146,69 @@ impl Picker {
 
     pub fn draw(&mut self, pm: &mut Pixmap, text: &mut TextRenderer) {
         let (w, h) = (SIZE.0 as f32, SIZE.1 as f32);
-        pm.fill(tiny_skia::Color::from_rgba8(
-            BORDER.r, BORDER.g, BORDER.b, 255,
-        ));
-        fill(pm, 1.0, 1.0, w - 2.0, h - 2.0, BG);
-        fill(pm, 1.0, TITLE_H, CAT_W - 1.0, h - TITLE_H - 1.0, SIDE);
-        fill(pm, 1.0, TITLE_H - 1.0, w - 2.0, 1.0, BORDER);
+        panel(pm);
+        // Category column, slightly lighter than the panel.
+        let side = RectF {
+            x: PAD,
+            y: TITLE_H,
+            w: CAT_W - PAD - 4.0,
+            h: h - TITLE_H - PAD,
+        };
+        fill_round(pm, side, ROW_RADIUS + 3.0, HOVER);
         let Some(font) = text.font("Sans", false) else {
             return;
         };
-        let all = ClipRect {
-            x0: i32::MIN,
-            y0: i32::MIN,
-            x1: i32::MAX,
-            y1: i32::MAX,
-        };
         let (_, line_h) = text.line_metrics(&font, FONT_PX);
-        let middle = |top: f32, height: f32| (top + (height - line_h as f32) / 2.0) as i32;
+        let middle = |top: f32, height: f32| (top + (height - line_h as f32) / 2.0).round() as i32;
         let title = if self.portuguese {
             "Adicionar aplicativo à dock"
         } else {
             "Add Application to Dock"
         };
-        text.draw(pm, &font, FONT_PX, title, 12, middle(0.0, TITLE_H), FG, all);
+        text.draw(
+            pm,
+            &font,
+            FONT_PX + 1.5,
+            title,
+            16,
+            middle(0.0, TITLE_H),
+            TEXT,
+            ALL,
+        );
 
         for (i, (en, pt, _)) in CATEGORIES.iter().enumerate() {
             let top = TITLE_H + i as f32 * ROW_H;
             let selected = i == self.category;
             let hovered = self.hovered == Some(Hit::Category(i));
-            if selected || hovered {
-                fill(pm, 2.0, top + 2.0, CAT_W - 4.0, ROW_H - 4.0, HIGHLIGHT);
-            }
-            let color = if selected || hovered {
-                Color::WHITE
-            } else {
-                FG
+            let row = RectF {
+                x: PAD + 4.0,
+                y: top + 4.0,
+                w: CAT_W - PAD - 12.0,
+                h: ROW_H - 8.0,
             };
+            if selected {
+                fill_round(pm, row, ROW_RADIUS, ACCENT);
+            } else if hovered {
+                fill_round(pm, row, ROW_RADIUS, HOVER);
+            }
+            let color = if selected { Color::WHITE } else { TEXT };
             let label = if self.portuguese { pt } else { en };
             text.draw(
                 pm,
                 &font,
                 FONT_PX,
                 label,
-                12,
+                (PAD + 16.0) as i32,
                 middle(top, ROW_H),
                 color,
-                all,
+                ALL,
             );
         }
 
         let clip = ClipRect {
             x0: CAT_W as i32,
             y0: TITLE_H as i32,
-            x1: SIZE.0 as i32 - 1,
+            x1: SIZE.0 as i32 - 12,
             y1: SIZE.1 as i32 - 1,
         };
         if self.shown.is_empty() {
@@ -241,43 +234,34 @@ impl Picker {
                 break;
             };
             let top = TITLE_H + row as f32 * ROW_H;
-            let hovered = self.hovered == Some(Hit::Row(row));
-            if hovered {
-                fill(
-                    pm,
-                    CAT_W + 2.0,
-                    top + 2.0,
-                    w - CAT_W - 4.0,
-                    ROW_H - 4.0,
-                    HIGHLIGHT,
-                );
+            if self.hovered == Some(Hit::Row(row)) {
+                let r = RectF {
+                    x: CAT_W + 2.0,
+                    y: top + 2.0,
+                    w: w - CAT_W - 20.0,
+                    h: ROW_H - 4.0,
+                };
+                fill_round(pm, r, ROW_RADIUS, ACCENT);
             }
             let app = &self.apps[i];
             let icons = &self.icons;
-            let icon = self.cache.entry(app.id.clone()).or_insert_with(|| {
+            let img = self.cache.entry(app.id.clone()).or_insert_with(|| {
                 app.icon
                     .as_deref()
                     .and_then(|n| icons.load(n, ICON))
                     .or_else(|| icons.load("application-x-executable", ICON))
             });
-            if let Some(img) = icon {
-                let s = ICON as f32 / img.width().max(img.height()) as f32;
-                let t = Transform::from_row(
-                    s,
-                    0.0,
-                    0.0,
-                    s,
+            if let Some(img) = img {
+                icon(
+                    pm,
+                    img,
                     CAT_W + 12.0,
                     top + (ROW_H - ICON as f32) / 2.0,
+                    ICON as f32,
+                    false,
                 );
-                let quality = PixmapPaint {
-                    quality: tiny_skia::FilterQuality::Bicubic,
-                    ..PixmapPaint::default()
-                };
-                pm.draw_pixmap(0, 0, img.as_ref(), &quality, t, None);
             }
-            let color = if hovered { Color::WHITE } else { FG };
-            let x = (CAT_W + 12.0 + ICON as f32 + 10.0) as i32;
+            let x = (CAT_W + 12.0 + ICON as f32 + 12.0) as i32;
             text.draw(
                 pm,
                 &font,
@@ -285,7 +269,7 @@ impl Picker {
                 &app.name,
                 x,
                 middle(top, ROW_H),
-                color,
+                TEXT,
                 clip,
             );
         }
@@ -293,10 +277,20 @@ impl Picker {
         let total = self.shown.len();
         let visible = rows_visible();
         if total > visible {
-            let track = h - TITLE_H - 8.0;
-            let bar = (track * visible as f32 / total as f32).max(20.0);
-            let y = TITLE_H + 4.0 + (track - bar) * self.scroll as f32 / (total - visible) as f32;
-            fill(pm, w - 7.0, y, 4.0, bar, BORDER);
+            let track = h - TITLE_H - 2.0 * PAD;
+            let bar = (track * visible as f32 / total as f32).max(24.0);
+            let y = TITLE_H + PAD + (track - bar) * self.scroll as f32 / (total - visible) as f32;
+            fill_round(
+                pm,
+                RectF {
+                    x: w - 10.0,
+                    y,
+                    w: 4.0,
+                    h: bar,
+                },
+                2.0,
+                MUTED,
+            );
         }
     }
 }

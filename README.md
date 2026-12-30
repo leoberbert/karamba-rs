@@ -89,12 +89,14 @@ calculado para a resolução do autor. No karamba-rs:
   `Terminal=true`.
 
   ```
-  dock x=10 y=82 iconsize=64 spacing=12 zoom=1.8 shelf="kurumin_dock/shelf.png" shelfy=103
+  dock x=10 y=84 iconsize=64 spacing=12 zoom=1.8 panel=true panelcolor=24,25,33,215 panelradius=18
   dockapp ids="org.gnome.Nautilus thunar caja-browser nemo pcmanfm"
   dockapp ids="firefox chromium google-chrome"
   ```
 
-  Cada `DOCKAPP` vira um ícone: o primeiro candidato instalado (ID do `.desktop`, com ou
+  `PANEL=true` desenha um painel arredondado translúcido atrás dos ícones (como a dock
+  do Noctalia; `PANELCOLOR`, `PANELRADIUS`, `PANELPAD`); `SHELF`/`SHELFY` estica uma
+  imagem como faixa, no estilo das docks antigas. Cada `DOCKAPP` vira um ícone: o primeiro candidato instalado (ID do `.desktop`, com ou
   sem a extensão, ou o nome do programa). Slots sem nenhum candidato somem e a largura
   da dock acompanha a quantidade de ícones.
 - Editar a dock pelo botão direito: **Adicionar aplicativo…** abre a lista de todos os

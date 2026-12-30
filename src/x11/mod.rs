@@ -866,6 +866,19 @@ impl Backend for X11 {
     /// else reaches it and closes it.
     fn present_menu(&mut self, p: &mut XPopup, canvas: &Pixmap) {
         convert(canvas.data(), None, self.lsb_first, &mut p.pixels);
+        // Rounded corners: without a compositor, cut the window to the drawn pixels.
+        if !self.argb && self.has_shape && !p.mapped {
+            let rects = opaque_rects(canvas.data(), canvas.width() as usize);
+            let _ = self.conn.shape_rectangles(
+                shape::SO::SET,
+                shape::SK::BOUNDING,
+                ClipOrdering::UNSORTED,
+                p.id,
+                0,
+                0,
+                &rects,
+            );
+        }
         if let Err(e) = self.put_frame(p.id, p.pixmap, p.gc, p.width, &p.pixels) {
             eprintln!("karamba-rs: cannot draw the menu: {e}");
             return;

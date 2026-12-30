@@ -9,6 +9,53 @@ use crate::theme::DockDef;
 pub struct Dock {
     pub apps: Vec<App>,
     pub meters: Vec<usize>,
+    /// Vertical extent (top, height) of the panel, which a bar must reserve too.
+    pub panel: Option<(i32, i32)>,
+}
+
+/// The panel behind the icons: rounded, translucent, with a faint light edge.
+pub fn panel_pixmap(p: &crate::theme::DockPanel, w: u32, h: u32) -> Option<Pixmap> {
+    use crate::zoom::RectF;
+    let mut pm = Pixmap::new(w, h)?;
+    let edge = crate::theme::Color {
+        r: 255,
+        g: 255,
+        b: 255,
+        a: 30,
+    };
+    let r = p.radius as f32;
+    let (w, h) = (w as f32, h as f32);
+    crate::menu::fill_round(
+        &mut pm,
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        },
+        r,
+        edge,
+    );
+    if let Some(path) = crate::render::rounded_rect(
+        RectF {
+            x: 1.0,
+            y: 1.0,
+            w: w - 2.0,
+            h: h - 2.0,
+        },
+        (r - 1.0).max(0.0),
+    ) {
+        let mut paint = crate::menu::paint(p.color);
+        paint.blend_mode = tiny_skia::BlendMode::Source;
+        pm.fill_path(
+            &path,
+            &paint,
+            tiny_skia::FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    Some(pm)
 }
 
 /// The installed application a candidate names: a desktop ID (`.desktop` optional, any
@@ -47,16 +94,22 @@ pub fn resolve(def: &DockDef, saved: Option<&[String]>, apps: &[App]) -> Vec<App
     out
 }
 
-/// Widget width for `n` icons: the margin (X) on both sides; an empty dock keeps room for
-/// one icon so it can still be right-clicked.
+/// Room past each end of the shelf for an end icon at full magnification (half its
+/// growth), like Noctalia's `dockHoverZoomMainPad`; otherwise it would be cut off.
+pub fn end_pad(def: &DockDef) -> i32 {
+    ((def.icon_size as f32 * (def.zoom - 1.0)) / 2.0).ceil() as i32
+}
+
+/// Widget width for `n` icons: the margin (X) and the zoom room on both sides; an empty
+/// dock keeps room for one icon so it can still be right-clicked.
 pub fn width(def: &DockDef, n: usize) -> i32 {
     let n = n.max(1) as i32;
-    2 * def.x + n * def.icon_size + (n - 1) * def.spacing
+    2 * (def.x + end_pad(def)) + n * def.icon_size + (n - 1) * def.spacing
 }
 
 /// Left edge of icon `k`.
 pub fn icon_x(def: &DockDef, k: usize) -> i32 {
-    def.x + k as i32 * (def.icon_size + def.spacing)
+    end_pad(def) + def.x + k as i32 * (def.icon_size + def.spacing)
 }
 
 /// Stretches a shelf image to `width`: its ends (half its height each) keep their shape,
@@ -110,6 +163,7 @@ mod tests {
             zoom: 1.8,
             shelf: None,
             shelf_y: 100,
+            panel: None,
             slots: slots
                 .iter()
                 .map(|s| s.iter().map(|c| c.to_string()).collect())
@@ -157,9 +211,16 @@ mod tests {
     #[test]
     fn width_and_positions_follow_the_icon_count() {
         let d = def(&[]);
-        assert_eq!(width(&d, 3), 20 + 3 * 64 + 2 * 12);
-        assert_eq!(width(&d, 0), 20 + 64);
-        assert_eq!(icon_x(&d, 2), 10 + 2 * 76);
+        // 64 px at 1.8x grows 51.2 px: 26 px of room at each end.
+        assert_eq!(end_pad(&d), 26);
+        assert_eq!(width(&d, 3), 2 * (10 + 26) + 3 * 64 + 2 * 12);
+        assert_eq!(width(&d, 0), 2 * (10 + 26) + 64);
+        assert_eq!(icon_x(&d, 2), 26 + 10 + 2 * 76);
+        let flat = DockDef {
+            zoom: 1.0,
+            ..def(&[])
+        };
+        assert_eq!((end_pad(&flat), icon_x(&flat, 0)), (0, 10));
     }
 
     #[test]

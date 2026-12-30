@@ -44,6 +44,5 @@ assets = [
     ["examples/kurumin_classic.theme", "usr/share/karamba-rs/themes/", "644"],
     ["examples/kurumin_classic/*", "usr/share/karamba-rs/themes/kurumin_classic/", "644"],
     ["examples/kurumin_dock.theme", "usr/share/karamba-rs/themes/", "644"],
-    ["examples/kurumin_dock/*", "usr/share/karamba-rs/themes/kurumin_dock/", "644"],
     ["README.md", "usr/share/doc/karamba-rs/", "644"],
 ]

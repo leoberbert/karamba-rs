@@ -150,6 +150,16 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
                     zoom,
                     shelf: lp.get_string("SHELF").filter(|s| !s.is_empty()),
                     shelf_y: lp.get_int("SHELFY", y),
+                    panel: lp.get_bool("PANEL", false).then(|| DockPanel {
+                        color: lp.get_color("PANELCOLOR").unwrap_or(Color {
+                            r: 24,
+                            g: 25,
+                            b: 33,
+                            a: 215,
+                        }),
+                        radius: lp.get_int("PANELRADIUS", 18).max(0),
+                        padding: lp.get_int("PANELPAD", 10).max(0),
+                    }),
                     slots,
                 });
             }
@@ -171,6 +181,7 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
                             zoom: 1.0,
                             shelf: None,
                             shelf_y: 0,
+                            panel: None,
                             slots: Vec::new(),
                         })
                         .slots
