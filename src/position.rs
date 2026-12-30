@@ -12,12 +12,47 @@ pub struct Saved {
     pub locked: Option<bool>,
 }
 
-fn file(id: &str) -> Option<PathBuf> {
+fn config_file(id: &str, ext: &str) -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("karamba-rs").join(format!("{id}.rc")))
+    Some(base.join("karamba-rs").join(format!("{id}.{ext}")))
+}
+
+fn file(id: &str) -> Option<PathBuf> {
+    config_file(id, "rc")
+}
+
+/// Applications the user put in a DOCK (`<theme>.dock`, one desktop ID per line); `None`
+/// until the dock is first edited, when the theme's DOCKAPP slots apply.
+pub fn dock_apps(id: &str) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(config_file(id, "dock")?).ok()?;
+    Some(
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+pub fn save_dock_apps(id: &str, apps: &[String]) {
+    let Some(path) = config_file(id, "dock") else {
+        return;
+    };
+    let mut text = String::from("# Aplicativos da dock (IDs de arquivos .desktop), em ordem.\n");
+    for a in apps {
+        text.push_str(a);
+        text.push('\n');
+    }
+    let result = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, text));
+    if let Err(e) = result {
+        eprintln!("karamba-rs: cannot save {}: {e}", path.display());
+    }
 }
 
 pub fn parse(text: &str) -> Saved {

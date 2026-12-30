@@ -275,6 +275,7 @@ pub struct Widget {
     pub zoom_rest: Vec<Option<(Rc<Pixmap>, Pixmap)>>,
     /// DEFAULTFONT, for tooltips.
     pub default_text: TextProps,
+    pub dock: Option<crate::dock::Dock>,
     pub tip: Option<Tip>,
     tip_serial: u64,
     slots: Vec<Slot>,
@@ -289,7 +290,7 @@ impl Widget {
             file,
             dir,
             source,
-            theme,
+            mut theme,
         } = loaded;
         for w in &theme.warnings {
             eprintln!("karamba-rs: {}: {w}", file.display());
@@ -409,6 +410,24 @@ impl Widget {
             }
             meters.push(m);
         }
+        let dock = theme.dock.take().map(|def| {
+            let all = crate::apps::installed();
+            let apps = crate::dock::resolve(&def, crate::position::dock_apps(&id).as_deref(), &all);
+            theme.window.w = crate::dock::width(&def, apps.len());
+            let icon_meters = dock_meters(
+                &def,
+                &apps,
+                theme.window.w,
+                &mut images,
+                &source,
+                &mut meters,
+                &mut zoomed,
+            );
+            crate::dock::Dock {
+                apps,
+                meters: icon_meters,
+            }
+        });
         let zoom = zoom_row(&theme.window, &mut meters, zoomed);
         let zoom_rest = zoom.iter().flat_map(ZoomRow::items).map(|it| {
             let State::Image { img: Some(img), .. } = &meters[it.meter].state else {
@@ -431,6 +450,7 @@ impl Widget {
             zoom,
             zoom_rest,
             default_text: theme.default_text,
+            dock,
             tip: None,
             tip_serial: 0,
             slots,
@@ -588,6 +608,25 @@ impl Widget {
             .iter()
             .rev()
             .find(|m| matches!(m.state, State::Click { link: None, .. }) && m.contains(x, y))
+    }
+
+    /// Dock application under (x, y): the magnified icon drawn on top, else the icon there.
+    pub fn dock_item_at(&self, x: f64, y: f64) -> Option<usize> {
+        let dock = self.dock.as_ref()?;
+        let meter = match &self.zoom {
+            Some(z) => z
+                .paint_order()
+                .into_iter()
+                .rev()
+                .find(|&i| z.contains(i, x as f32, y as f32))
+                .map(|i| z.items()[i].meter),
+            None => dock
+                .meters
+                .iter()
+                .copied()
+                .find(|&m| self.meters[m].contains(x, y)),
+        }?;
+        dock.meters.iter().position(|&m| m == meter)
     }
 
     /// Command of the clickarea under (x, y), widget coordinates.
@@ -773,6 +812,100 @@ impl Widget {
             }
         }
     }
+}
+
+/// Shelf and one icon + clickarea per application of a DOCK, after the theme's meters.
+fn dock_meters(
+    def: &crate::theme::DockDef,
+    apps: &[crate::apps::App],
+    width: i32,
+    images: &mut ImageCache,
+    source: &Source,
+    meters: &mut Vec<Meter>,
+    zoomed: &mut Vec<(usize, f32, Option<String>)>,
+) -> Vec<usize> {
+    let mut icon_meters = Vec::with_capacity(apps.len());
+    let meter = |x, y, w, h, state| Meter {
+        x,
+        y,
+        w,
+        h,
+        name: None,
+        hidden: false,
+        state,
+    };
+    if let Some(shelf) = def
+        .shelf
+        .as_ref()
+        .and_then(|p| images.get(source, p))
+        .and_then(|img| crate::dock::stretch_shelf(&img, width.max(1) as u32))
+    {
+        let h = shelf.height() as i32;
+        meters.push(meter(
+            0,
+            def.shelf_y,
+            width,
+            h,
+            State::Image {
+                path: String::new(),
+                img: Some(Rc::new(shelf)),
+                zoomed: false,
+                tooltip: None,
+                roll: None,
+            },
+        ));
+    }
+    let size = def.icon_size;
+    // Magnified icons are drawn from a bigger rasterization so they stay sharp.
+    let load = (size as f32 * def.zoom).ceil() as u32;
+    let icons = crate::icons::Icons::new();
+    for (k, app) in apps.iter().enumerate() {
+        let x = crate::dock::icon_x(def, k);
+        let img = app
+            .icon
+            .as_deref()
+            .and_then(|i| icons.load(i, load))
+            .or_else(|| icons.load("application-x-executable", load))
+            .map(|p| {
+                let target = if def.zoom > 1.0 { load } else { size as u32 };
+                if (p.width(), p.height()) == (target, target) {
+                    p
+                } else {
+                    crate::render::image::resized(&p, target, target).unwrap_or(p)
+                }
+            })
+            .map(Rc::new);
+        if def.zoom > 1.0 {
+            zoomed.push((meters.len(), def.zoom, Some(app.name.clone())));
+        }
+        icon_meters.push(meters.len());
+        meters.push(meter(
+            x,
+            def.y,
+            size,
+            size,
+            State::Image {
+                path: String::new(),
+                img,
+                zoomed: false,
+                tooltip: (def.zoom <= 1.0).then(|| app.name.clone()),
+                roll: None,
+            },
+        ));
+        meters.push(meter(
+            x,
+            def.y,
+            size,
+            size,
+            State::Click {
+                value: String::new(),
+                onclick: crate::apps::command_line(app),
+                preview: false,
+                link: None,
+            },
+        ));
+    }
+    icon_meters
 }
 
 /// Builds the magnified row from the loaded IMAGE meters with ZOOM > 1 and links every

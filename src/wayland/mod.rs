@@ -492,6 +492,19 @@ fn handle_menu_pointer(app: &mut App, e: &PointerEvent) {
         PointerEventKind::Motion { .. } => app.menu_hover(Some(e.position)),
         PointerEventKind::Leave { .. } => app.menu_hover(None),
         PointerEventKind::Press { .. } => app.menu_press(e.position),
+        PointerEventKind::Axis { vertical, .. } => {
+            // Wheel steps (value120, or the older discrete), else touchpad pixels.
+            let rows = if vertical.value120 != 0 {
+                vertical.value120 / 120
+            } else if vertical.discrete != 0 {
+                vertical.discrete
+            } else {
+                (vertical.absolute / 15.0).round() as i32
+            };
+            if rows != 0 {
+                app.menu_scroll(rows * 3);
+            }
+        }
         _ => {}
     }
 }

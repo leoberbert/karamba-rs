@@ -1,23 +1,44 @@
 //! Right-button menu of a widget (`Karamba::popupMenu` in the original): Update, Locked
 //! Position, Reload Theme and Close This Theme. "Configure Theme" only listed options
 //! added by Python scripts and "To Desktop" has no meaning here (widgets are on every
-//! desktop), so both are left out.
+//! desktop), so both are left out. Docks add entries to edit their applications.
 
 use tiny_skia::{Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
 use crate::render::text::{ClipRect, TextRenderer};
 use crate::theme::Color;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Update,
     ToggleLocked,
     Reload,
     Close,
+    /// Opens the application picker of a dock.
+    DockPick,
+    DockRemove(usize),
+    /// Moves dock item `.0` by `.1` places.
+    DockMove(usize, isize),
+    /// Appends a desktop entry to the dock (from the picker).
+    DockAdd(String),
+}
+
+/// Outcome of a click on a popup.
+#[derive(Debug, PartialEq)]
+pub enum Press {
+    /// Inside, on nothing that acts (separator, disabled entry, picker category).
+    Stay,
+    Close(Option<Action>),
+}
+
+/// Dock part of the menu: the application under the pointer and how many there are.
+pub struct DockEntries {
+    pub item: Option<(usize, String)>,
+    pub len: usize,
 }
 
 struct Entry {
-    label: &'static str,
+    label: String,
     action: Action,
     checked: Option<bool>,
     enabled: bool,
@@ -56,45 +77,88 @@ fn paint(c: Color) -> Paint<'static> {
 
 impl Menu {
     /// `can_unlock` is false for bars, whose lock the original greys out.
-    pub fn new(locked: bool, can_unlock: bool, text: &mut TextRenderer) -> Self {
+    pub fn new(
+        locked: bool,
+        can_unlock: bool,
+        dock: Option<DockEntries>,
+        text: &mut TextRenderer,
+    ) -> Self {
         let pt = crate::sensors::time::portuguese();
-        let tr = |en: &'static str, pt_: &'static str| if pt { pt_ } else { en };
-        let entries = vec![
-            Entry {
-                label: tr("Update", "Atualizar"),
-                action: Action::Update,
-                checked: None,
-                enabled: true,
-                separator_before: false,
-            },
-            Entry {
-                label: tr("Locked Position", "Posição travada"),
-                action: Action::ToggleLocked,
-                checked: Some(locked),
-                enabled: can_unlock,
-                separator_before: false,
-            },
-            Entry {
-                label: tr("Reload Theme", "Recarregar tema"),
-                action: Action::Reload,
-                checked: None,
-                enabled: true,
-                separator_before: true,
-            },
-            Entry {
-                label: tr("Close This Theme", "Fechar este tema"),
-                action: Action::Close,
-                checked: None,
-                enabled: true,
-                separator_before: false,
-            },
-        ];
+        let tr = |en: &str, pt_: &str| if pt { pt_.to_string() } else { en.to_string() };
+        let entry = |label, action, enabled, separator_before| Entry {
+            label,
+            action,
+            checked: None,
+            enabled,
+            separator_before,
+        };
+        let mut entries = Vec::new();
+        if let Some(d) = &dock {
+            entries.push(entry(
+                tr("Add Application…", "Adicionar aplicativo…"),
+                Action::DockPick,
+                true,
+                false,
+            ));
+            if let Some((k, name)) = &d.item {
+                let k = *k;
+                entries.push(entry(
+                    if pt {
+                        format!("Remover “{name}” da dock")
+                    } else {
+                        format!("Remove “{name}” from Dock")
+                    },
+                    Action::DockRemove(k),
+                    true,
+                    false,
+                ));
+                entries.push(entry(
+                    tr("Move Left", "Mover para a esquerda"),
+                    Action::DockMove(k, -1),
+                    k > 0,
+                    false,
+                ));
+                entries.push(entry(
+                    tr("Move Right", "Mover para a direita"),
+                    Action::DockMove(k, 1),
+                    k + 1 < d.len,
+                    false,
+                ));
+            }
+        }
+        entries.push(entry(
+            tr("Update", "Atualizar"),
+            Action::Update,
+            true,
+            dock.is_some(),
+        ));
+        entries.push(Entry {
+            checked: Some(locked),
+            ..entry(
+                tr("Locked Position", "Posição travada"),
+                Action::ToggleLocked,
+                can_unlock,
+                false,
+            )
+        });
+        entries.push(entry(
+            tr("Reload Theme", "Recarregar tema"),
+            Action::Reload,
+            true,
+            true,
+        ));
+        entries.push(entry(
+            tr("Close This Theme", "Fechar este tema"),
+            Action::Close,
+            true,
+            false,
+        ));
         let font = text.font("Sans", false);
         let (line_h, widest) = font.as_ref().map_or((16, 120), |f| {
             let (_, lh) = text.line_metrics(f, FONT_PX);
             let w = entries
                 .iter()
-                .map(|e| text.width(f, FONT_PX, e.label))
+                .map(|e| text.width(f, FONT_PX, &e.label))
                 .max()
                 .unwrap_or(0);
             (lh, w)
@@ -138,7 +202,16 @@ impl Menu {
     }
 
     pub fn action(&self, i: usize) -> Action {
-        self.entries[i].action
+        self.entries[i].action.clone()
+    }
+
+    pub fn press(&self, x: f64, y: f64) -> Press {
+        let inside = x >= 0.0 && y >= 0.0 && x < self.size.0 as f64 && y < self.size.1 as f64;
+        match self.entry_at(x, y) {
+            Some(i) => Press::Close(Some(self.action(i))),
+            None if inside => Press::Stay,
+            None => Press::Close(None),
+        }
     }
 
     /// Highlights the entry under the pointer; returns whether that changed.
@@ -203,7 +276,7 @@ impl Menu {
                     pm,
                     f,
                     FONT_PX,
-                    e.label,
+                    &e.label,
                     GUTTER as i32,
                     (top + ROW_PAD) as i32,
                     color,
@@ -221,20 +294,57 @@ mod tests {
     #[test]
     fn rows_hit_and_skip_disabled_entries() {
         let mut text = TextRenderer::default();
-        let mut m = Menu::new(true, false, &mut text);
+        let mut m = Menu::new(true, false, None, &mut text);
         let (w, h) = m.size();
         assert!(w > GUTTER as u32 && h > 4 * m.row_h as u32);
-        let mid = |i: usize| (10.0, (m.tops[i] + m.row_h / 2.0) as f64);
+        let (tops, row_h) = (m.tops.clone(), m.row_h);
+        let mid = |i: usize| (10.0, (tops[i] + row_h / 2.0) as f64);
         assert_eq!(m.entry_at(mid(0).0, mid(0).1), Some(0));
         // Bars cannot be unlocked: the entry is greyed out.
         assert_eq!(m.entry_at(mid(1).0, mid(1).1), None);
         assert_eq!(m.action(3), Action::Close);
         // Between rows (the separator) and outside the menu.
-        assert_eq!(m.entry_at(10.0, (m.tops[2] - 2.0) as f64), None);
+        assert_eq!(m.entry_at(10.0, (tops[2] - 2.0) as f64), None);
         assert_eq!(m.entry_at(-1.0, mid(0).1), None);
         let (x, y) = mid(3);
         assert!(m.hover(Some((x, y))));
         assert!(!m.hover(Some((x, y))));
         assert!(m.hover(None));
+        assert_eq!(m.press(x, y), Press::Close(Some(Action::Close)));
+        assert_eq!(m.press(mid(1).0, mid(1).1), Press::Stay);
+        assert_eq!(m.press(-5.0, 5.0), Press::Close(None));
+    }
+
+    #[test]
+    fn dock_entries_name_the_item_and_disable_impossible_moves() {
+        let mut text = TextRenderer::default();
+        let dock = DockEntries {
+            item: Some((0, "Arquivos".into())),
+            len: 3,
+        };
+        let m = Menu::new(true, true, Some(dock), &mut text);
+        let actions: Vec<_> = m
+            .entries
+            .iter()
+            .map(|e| (e.action.clone(), e.enabled))
+            .collect();
+        assert_eq!(
+            &actions[..4],
+            &[
+                (Action::DockPick, true),
+                (Action::DockRemove(0), true),
+                (Action::DockMove(0, -1), false),
+                (Action::DockMove(0, 1), true),
+            ]
+        );
+        assert!(m.entries[1].label.contains("Arquivos"));
+        // Right-clicking the dock outside an icon only offers to add.
+        let m = Menu::new(
+            true,
+            true,
+            Some(DockEntries { item: None, len: 3 }),
+            &mut text,
+        );
+        assert_eq!(m.entries[1].action, Action::Update);
     }
 }

@@ -13,7 +13,8 @@ use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken};
 use tiny_skia::Pixmap;
 
-use crate::menu::{Action, Menu};
+use crate::menu::{Action, DockEntries, Menu, Press};
+use crate::picker::Picker;
 use crate::position;
 use crate::render::{self, text::TextRenderer};
 use crate::sensors::program::{self, Running};
@@ -138,10 +139,47 @@ pub struct View<W> {
     reload: bool,
 }
 
+enum Content {
+    Menu(Menu),
+    Picker(Box<Picker>),
+}
+
+impl Content {
+    fn size(&self) -> (u32, u32) {
+        match self {
+            Content::Menu(m) => m.size(),
+            Content::Picker(_) => crate::picker::SIZE,
+        }
+    }
+
+    fn hover(&mut self, at: Option<(f64, f64)>) -> bool {
+        match self {
+            Content::Menu(m) => m.hover(at),
+            Content::Picker(p) => p.hover(at),
+        }
+    }
+
+    fn press(&mut self, x: f64, y: f64) -> Press {
+        match self {
+            Content::Menu(m) => m.press(x, y),
+            Content::Picker(p) => p.press(x, y),
+        }
+    }
+
+    fn draw(&mut self, pm: &mut Pixmap, text: &mut TextRenderer) {
+        match self {
+            Content::Menu(m) => m.draw(pm, text),
+            Content::Picker(p) => p.draw(pm, text),
+        }
+    }
+}
+
 struct OpenMenu<P> {
     /// View the menu belongs to.
     generation: u64,
-    menu: Menu,
+    /// Where it was opened, widget coordinates (the picker opens there too).
+    at: (f64, f64),
+    content: Content,
     popup: P,
     dirty: bool,
 }
@@ -346,11 +384,24 @@ impl<B: Backend> App<B> {
         self.close_menu();
         let v = &mut self.views[i];
         v.widget.hide_tip();
-        let menu = Menu::new(v.locked, !v.widget.window.is_bar(), &mut self.text);
-        if let Some(popup) = self.backend.open_menu(&v.win, at, menu.size()) {
+        let dock = v.widget.dock.as_ref().map(|d| DockEntries {
+            item: v
+                .widget
+                .dock_item_at(at.0, at.1)
+                .map(|k| (k, d.apps[k].name.clone())),
+            len: d.apps.len(),
+        });
+        let menu = Menu::new(v.locked, !v.widget.window.is_bar(), dock, &mut self.text);
+        self.open_popup(i, at, Content::Menu(menu));
+    }
+
+    fn open_popup(&mut self, i: usize, at: (f64, f64), content: Content) {
+        let v = &self.views[i];
+        if let Some(popup) = self.backend.open_menu(&v.win, at, content.size()) {
             self.menu = Some(OpenMenu {
                 generation: v.generation,
-                menu,
+                at,
+                content,
                 popup,
                 dirty: true,
             });
@@ -360,20 +411,32 @@ impl<B: Backend> App<B> {
     /// Pointer over the menu (menu coordinates) or gone from it.
     pub fn menu_hover(&mut self, at: Option<(f64, f64)>) {
         if let Some(m) = &mut self.menu {
-            m.dirty |= m.menu.hover(at);
+            m.dirty |= m.content.hover(at);
         }
     }
 
-    /// A press while the menu is open: runs the entry under it, and closes the menu.
+    /// Mouse wheel over the menu; positive scrolls down.
+    pub fn menu_scroll(&mut self, rows: i32) {
+        if let Some(m) = &mut self.menu {
+            if let Content::Picker(p) = &mut m.content {
+                m.dirty |= p.scroll(rows);
+            }
+        }
+    }
+
+    /// A press while the menu is open: runs the entry under it and closes the menu, or
+    /// keeps it open (picker categories, separators).
     pub fn menu_press(&mut self, at: (f64, f64)) {
-        let Some(m) = &self.menu else { return };
-        let chosen = m
-            .menu
-            .entry_at(at.0, at.1)
-            .map(|e| (m.generation, m.menu.action(e)));
-        self.close_menu();
-        if let Some((generation, action)) = chosen {
-            self.run_action(generation, action);
+        let Some(m) = &mut self.menu else { return };
+        match m.content.press(at.0, at.1) {
+            Press::Stay => m.dirty = true,
+            Press::Close(action) => {
+                let (generation, opened_at) = (m.generation, m.at);
+                self.close_menu();
+                if let Some(action) = action {
+                    self.run_action(generation, opened_at, action);
+                }
+            }
         }
     }
 
@@ -398,11 +461,42 @@ impl<B: Backend> App<B> {
         }
     }
 
-    fn run_action(&mut self, generation: u64, action: Action) {
+    fn run_action(&mut self, generation: u64, at: (f64, f64), action: Action) {
         let Some(i) = self.views.iter().position(|v| v.generation == generation) else {
             return;
         };
+        let dock_ids = |w: &Widget| -> Vec<String> {
+            w.dock
+                .as_ref()
+                .map(|d| d.apps.iter().map(|a| a.id.clone()).collect())
+                .unwrap_or_default()
+        };
+        let edit_dock = |app: &mut Self, change: &dyn Fn(&mut Vec<String>)| {
+            let v = &mut app.views[i];
+            let mut ids = dock_ids(&v.widget);
+            change(&mut ids);
+            position::save_dock_apps(&v.widget.id, &ids);
+            v.reload = true;
+            app.reload_marked();
+        };
         match action {
+            Action::DockPick => {
+                let present = dock_ids(&self.views[i].widget);
+                let picker = Picker::new(crate::apps::installed(), &present);
+                self.open_popup(i, at, Content::Picker(Box::new(picker)));
+            }
+            Action::DockAdd(id) => edit_dock(self, &|ids| ids.push(id.clone())),
+            Action::DockRemove(k) => edit_dock(self, &|ids| {
+                if k < ids.len() {
+                    ids.remove(k);
+                }
+            }),
+            Action::DockMove(k, by) => edit_dock(self, &|ids| {
+                let to = k as isize + by;
+                if k < ids.len() && (0..ids.len() as isize).contains(&to) {
+                    ids.swap(k, to as usize);
+                }
+            }),
             Action::Update => {
                 let v = &mut self.views[i];
                 let jobs = v.widget.start();
@@ -651,9 +745,9 @@ impl<B: Backend> App<B> {
         }
         if let Some(m) = &mut self.menu {
             if m.dirty && self.backend.menu_ready(&m.popup) {
-                let (w, h) = m.menu.size();
+                let (w, h) = m.content.size();
                 if let Some(mut canvas) = Pixmap::new(w, h) {
-                    m.menu.draw(&mut canvas, &mut self.text);
+                    m.content.draw(&mut canvas, &mut self.text);
                     self.backend.present_menu(&mut m.popup, &canvas);
                     m.dirty = false;
                 }

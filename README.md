@@ -80,10 +80,28 @@ calculado para a resolução do autor. No karamba-rs:
 - `CENTER=true` na linha `KARAMBA` (extensão, ignorada pelo original) ou `--center` na
   linha de comando centraliza a dock na borda em qualquer resolução.
 - `ONTOP=true` coloca a dock na camada `top`, acima das janelas.
-- Os lançadores são `IMAGE` + `CLICKAREA onclick="..."`, como nos temas originais. Na
-  `kurumin_dock`, os cliques chamam `kurumin_dock/abrir.sh <item>`, que escolhe o primeiro
-  programa instalado (gerenciador de arquivos, terminal, navegador...): o `xdg-open` não
-  serve para pastas porque muitos sistemas as associam a um terminal.
+- Os lançadores clássicos são `IMAGE` + `CLICKAREA onclick="..."`, como nos temas originais.
+- Extensão `DOCK`: a dock mostra **aplicativos instalados**, com os ícones do tema de
+  ícones da área de trabalho (GTK `gtk-icon-theme-name`, senão o `icon-theme` do GNOME,
+  seus `Inherits`, `hicolor` e `pixmaps`; PNG ou SVG). Os aplicativos vêm dos arquivos
+  `.desktop` (`~/.local/share/applications`, `XDG_DATA_DIRS`, Flatpak), respeitando
+  `NoDisplay`, `Hidden`, `TryExec`, `OnlyShowIn`/`NotShowIn`, `Name[pt_BR]` e
+  `Terminal=true`.
+
+  ```
+  dock x=10 y=82 iconsize=64 spacing=12 zoom=1.8 shelf="kurumin_dock/shelf.png" shelfy=103
+  dockapp ids="org.gnome.Nautilus thunar caja-browser nemo pcmanfm"
+  dockapp ids="firefox chromium google-chrome"
+  ```
+
+  Cada `DOCKAPP` vira um ícone: o primeiro candidato instalado (ID do `.desktop`, com ou
+  sem a extensão, ou o nome do programa). Slots sem nenhum candidato somem e a largura
+  da dock acompanha a quantidade de ícones.
+- Editar a dock pelo botão direito: **Adicionar aplicativo…** abre a lista de todos os
+  aplicativos instalados por categoria (roda do mouse rola), e sobre um ícone: **Remover**,
+  **Mover para a esquerda/direita**. A lista fica em `~/.config/karamba-rs/<tema>.dock`
+  (um ID por linha, editável à mão) e substitui os `DOCKAPP`; apague o arquivo para
+  voltar à lista do tema.
 - `ZOOM=1.8` no `IMAGE` (extensão) liga o aumento estilo Mac OS X ao passar o mouse:
   o ícone sob o ponteiro chega a 1,8x, os vizinhos crescem menos e se afastam, e
   tudo volta suavemente ao sair. `W`/`H` dão o tamanho em repouso (use imagens maiores,
@@ -145,6 +163,7 @@ esquisitices — por exemplo `value=""` exibe `""`.
 | `DEFAULTFONT`, `TEXT` (fonte, `fontsize` em pixels, cor, `align`, `shadow`, `bgcolor`) | ✓ |
 | `IMAGE` (PNG/JPEG, caminho vindo de sensor, `pathroll`/`xroll`/`yroll`, `tooltip`) | ✓ — o tooltip aparece após 700 ms e fica dentro da área do widget |
 | `IMAGE zoom= w= h= tooltip=` (extensão) | ✓ aumento estilo Mac ao passar o mouse |
+| `DOCK`, `DOCKAPP` (extensão) | ✓ dock de aplicativos instalados, editável pelo menu |
 | `BAR` (imagem ladrilhada, `vertical`, animação de 1 px a cada 5 ms) | ✓ + extensão `color=` sem `path` |
 | `GRAPH` (`points`, `min`, `max`, `plot`, `scroll`, `color`, `fillcolor`) | ✓ |
 | `CLICKAREA` (`onclick`, `%v`, `%named:`, `preview`) | ✓ |
@@ -185,6 +204,9 @@ src/
   render/            tiny-skia + ab_glyph (texto), imagens PNG/JPEG
   app.rs             laço de eventos comum: timers, sensores program, hot-reload, sinais, redesenho
   zoom.rs            aumento dos ícones da dock (porte do algoritmo da dock do Noctalia)
+  apps.rs, icons.rs  aplicativos instalados (.desktop) e tema de ícones (PNG/SVG via resvg)
+  dock.rs, picker.rs DOCK: escolha dos aplicativos, lista "Adicionar aplicativo…"
+  menu.rs            menu do botão direito
   wayland/           layer-shell, wl_shm, ponteiro, arrasto
   x11/               janelas dock (x11rb), struts, ARGB ou pseudo-transparência, SHAPE
   position.rs        posição salva (~/.config/karamba-rs/<tema>.rc)

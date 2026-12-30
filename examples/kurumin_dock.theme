@@ -1,81 +1,48 @@
-# Kurumin Dock — barra de lançadores no estilo clássico das docks SuperKaramba:
-# uma faixa cinza translúcida e fina atravessando a dock, com ícones grandes
-# (Oxygen) apoiados sobre ela, que crescem ao passar o mouse (efeito "Mac").
+# Kurumin Dock — barra de lançadores no estilo das docks SuperKaramba: uma faixa cinza
+# translúcida e fina atravessando a dock, com ícones grandes que crescem ao passar o
+# mouse (efeito "Mac").
 #
-# x/y foram calculados para 1024x768, como faziam os temas da época (dock de
-# 768x150 centralizada na borda inferior: x=(1024-768)/2, y=768-150). No karamba-rs,
-# CENTER=true centraliza a dock em qualquer resolução e BOTTOMBAR=true reserva a
-# faixa dos ícones para as janelas não cobrirem.
+# Os ícones são os aplicativos INSTALADOS: cada DOCKAPP lista candidatos (IDs de
+# arquivos .desktop ou nomes de programa) e a dock mostra o primeiro que existir no
+# sistema, com o ícone do tema de ícones da área de trabalho. Slots sem nenhum
+# candidato instalado somem. A largura acompanha a quantidade de ícones.
 #
-# Extensões do karamba-rs (o SuperKaramba original ignora estas opções):
-#   ZOOM=1.8      no IMAGE: aumento máximo do ícone sob o ponteiro; os vizinhos
-#                 crescem menos e se afastam. Os 82 px acima dos ícones ficam livres
-#                 para o aumento e o rótulo, e não são reservados na tela.
-#   W=64 H=64     tamanho do ícone em repouso; as imagens são 128x128 para continuarem
-#                 nítidas quando aumentadas.
-#   TOOLTIP="..." rótulo mostrado acima do ícone aumentado (fonte do DEFAULTFONT).
-# Cada CLICKAREA centrada num ícone acompanha o ícone aumentado.
+# Botão direito na dock: "Adicionar aplicativo…" (escolhe entre todos os instalados,
+# por categoria), e sobre um ícone: remover, mover para a esquerda/direita. As mudanças
+# ficam em ~/.config/karamba-rs/kurumin_dock.dock (um ID por linha) e passam a valer no
+# lugar dos DOCKAPP; apague o arquivo para voltar à lista do tema.
 #
-# Os cliques chamam kurumin_dock/abrir.sh, que escolhe o primeiro programa instalado
-# (gerenciador de arquivos, analisador de disco, terminal...). O xdg-open não serve
-# para pastas: em muitos sistemas elas estão associadas a um terminal.
+# x/y seguem o costume da época (1024x768); CENTER=true centraliza a dock em qualquer
+# resolução e BOTTOMBAR=true reserva só a faixa dos ícones (os 82 px acima ficam livres
+# para o aumento e o rótulo).
 #
-# Ícones: KDE Oxygen (LGPL-3.0-or-later), ver kurumin_dock/ICONS.txt.
+# Extensões do karamba-rs (o SuperKaramba original ignora estas linhas):
+#   DOCK x y ICONSIZE SPACING ZOOM SHELF SHELFY   ícones a partir de (x, y), lado a lado
+#   DOCKAPP IDS="a b c"                           um ícone: o primeiro candidato instalado
 
 karamba x=128 y=618 w=768 h=150 bottombar=true center=true ontop=true locked=true
 
 defaultfont font="DejaVu Sans" fontsize=12
 
-# ---- Prateleira (faixa translúcida centralizada na altura dos ícones) --------
-image x=0 y=103 path="kurumin_dock/shelf.png"
+dock x=10 y=82 iconsize=64 spacing=12 zoom=1.8 shelf="kurumin_dock/shelf.png" shelfy=103
 
-# ---- Lançadores (ícone 64x64 em repouso + área clicável), passo de 76 px ------
-<group> x=10 y=82
-image path="kurumin_dock/home.png" w=64 h=64 zoom=1.8 tooltip="Pessoal"
-clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh pessoal"
-</group>
-
-<group> x=86 y=82
-image path="kurumin_dock/disk.png" w=64 h=64 zoom=1.8 tooltip="Disco"
-clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh disco"
-</group>
-
-<group> x=162 y=82
-image path="kurumin_dock/terminal.png" w=64 h=64 zoom=1.8 tooltip="Terminal"
-clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh terminal"
-</group>
-
-<group> x=238 y=82
-image path="kurumin_dock/browser.png" w=64 h=64 zoom=1.8 tooltip="Navegador"
-clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh navegador"
-</group>
-
-<group> x=314 y=82
-image path="kurumin_dock/editor.png" w=64 h=64 zoom=1.8 tooltip="Editor de textos"
-clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh editor"
-</group>
-
-<group> x=390 y=82
-image path="kurumin_dock/images.png" w=64 h=64 zoom=1.8 tooltip="Imagens"
-clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh imagens"
-</group>
-
-<group> x=466 y=82
-image path="kurumin_dock/music.png" w=64 h=64 zoom=1.8 tooltip="Música"
-clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh musica"
-</group>
-
-<group> x=542 y=82
-image path="kurumin_dock/monitor.png" w=64 h=64 zoom=1.8 tooltip="Monitor do sistema"
-clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh monitor"
-</group>
-
-<group> x=618 y=82
-image path="kurumin_dock/settings.png" w=64 h=64 zoom=1.8 tooltip="Configurações"
-clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh configuracoes"
-</group>
-
-<group> x=694 y=82
-image path="kurumin_dock/trash.png" w=64 h=64 zoom=1.8 tooltip="Lixeira"
-clickarea w=64 h=64 onclick="sh kurumin_dock/abrir.sh lixeira"
-</group>
+# Gerenciador de arquivos
+dockapp ids="org.gnome.Nautilus thunar caja-browser nemo pcmanfm pcmanfm-qt org.kde.dolphin com.system76.CosmicFiles"
+# Terminal
+dockapp ids="org.gnome.Console org.gnome.Terminal xfce4-terminal mate-terminal org.kde.konsole kitty foot Alacritty org.wezfurlong.wezterm com.system76.CosmicTerm xterm"
+# Navegador
+dockapp ids="firefox firefox-esr org.mozilla.firefox chromium org.chromium.Chromium google-chrome com.google.Chrome brave-browser com.brave.Browser vivaldi-stable org.gnome.Epiphany"
+# Editor de textos
+dockapp ids="org.gnome.TextEditor org.xfce.mousepad mousepad pluma org.gnome.gedit org.kde.kate org.kde.kwrite featherpad xed"
+# Programação
+dockapp ids="code com.microsoft.VSCode codium com.vscodium.codium org.gnome.Builder"
+# Imagens
+dockapp ids="org.gnome.Loupe org.gnome.eog eom org.xfce.ristretto ristretto org.kde.gwenview viewnior gimp org.gimp.GIMP"
+# Música e vídeo
+dockapp ids="org.gnome.Rhythmbox3 audacious org.strawberrymusicplayer.strawberry vlc org.videolan.VLC mpv org.gnome.Totem"
+# Mensagens
+dockapp ids="org.telegram.desktop com.discordapp.Discord thunderbird org.mozilla.Thunderbird"
+# Monitor do sistema
+dockapp ids="org.gnome.SystemMonitor mate-system-monitor org.xfce.taskmanager xfce4-taskmanager io.missioncenter.MissionCenter org.kde.plasma-systemmonitor btop htop"
+# Configurações
+dockapp ids="org.gnome.Settings xfce-settings-manager mate-control-center systemsettings com.system76.CosmicSettings lxqt-config"

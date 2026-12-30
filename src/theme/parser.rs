@@ -135,6 +135,48 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
                 });
                 p.push_meter(&lp, m);
             }
+            "DOCK" => {
+                let zoom = lp
+                    .get_string("ZOOM")
+                    .and_then(|z| z.parse::<f32>().ok())
+                    .filter(|z| z.is_finite())
+                    .map_or(1.0, |z| z.max(1.0));
+                let slots = p.theme.dock.take().map(|d| d.slots).unwrap_or_default();
+                p.theme.dock = Some(DockDef {
+                    x,
+                    y,
+                    icon_size: lp.get_int("ICONSIZE", 48).max(8),
+                    spacing: lp.get_int("SPACING", 8).max(0),
+                    zoom,
+                    shelf: lp.get_string("SHELF").filter(|s| !s.is_empty()),
+                    shelf_y: lp.get_int("SHELFY", y),
+                    slots,
+                });
+            }
+            "DOCKAPP" => {
+                let ids: Vec<String> = lp
+                    .get_string("IDS")
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect();
+                if !ids.is_empty() {
+                    p.theme
+                        .dock
+                        .get_or_insert_with(|| DockDef {
+                            x: 0,
+                            y: 0,
+                            icon_size: 48,
+                            spacing: 8,
+                            zoom: 1.0,
+                            shelf: None,
+                            shelf_y: 0,
+                            slots: Vec::new(),
+                        })
+                        .slots
+                        .push(ids);
+                }
+            }
             "DEFAULTFONT" => {
                 p.default_text = TextProps {
                     color: lp.get_color("COLOR").unwrap_or(Color::BLACK),

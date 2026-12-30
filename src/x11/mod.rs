@@ -995,9 +995,13 @@ fn pointer_motion(app: &mut App, e: &MotionNotifyEvent) {
 
 fn handle_event(app: &mut App, event: Event) {
     match event {
-        // While the menu is open the grab sends every press to it.
+        // While the menu is open the grab sends every press to it; 4/5 are the wheel.
         Event::ButtonPress(e) if app.menu_popup().is_some_and(|p| p.id == e.event) => {
-            app.menu_press((e.event_x.into(), e.event_y.into()));
+            match e.detail {
+                4 => app.menu_scroll(-3),
+                5 => app.menu_scroll(3),
+                _ => app.menu_press((e.event_x.into(), e.event_y.into())),
+            }
         }
         Event::ButtonPress(e) if e.detail == BUTTON_RIGHT => {
             if let Some(i) = view_of(app, e.event) {

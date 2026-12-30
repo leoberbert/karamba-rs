@@ -227,4 +227,21 @@ pub struct Theme {
     pub warnings: Vec<String>,
     /// Last DEFAULTFONT, also used for tooltips.
     pub default_text: TextProps,
+    pub dock: Option<DockDef>,
+}
+
+/// Extension `DOCK`: a row of installed applications with their own icons.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockDef {
+    /// First icon's top-left corner; X is also the margin kept on the right.
+    pub x: i32,
+    pub y: i32,
+    pub icon_size: i32,
+    pub spacing: i32,
+    pub zoom: f32,
+    /// Band stretched across the dock (its ends keep their shape).
+    pub shelf: Option<String>,
+    pub shelf_y: i32,
+    /// `DOCKAPP IDS="a b c"`: for each slot, the first installed desktop entry is used.
+    pub slots: Vec<Vec<String>>,
 }
