@@ -43,7 +43,6 @@ X11 desktops (XFCE, MATE, LXQt, Openbox), with or without a compositing manager.
 assets = [
     ["target/release/karamba-rs", "usr/bin/", "755"],
     ["examples/kurumin_classic.theme", "usr/share/karamba-rs/themes/", "644"],
-    ["examples/kurumin_classic/*", "usr/share/karamba-rs/themes/kurumin_classic/", "644"],
     ["examples/kurumin_dock.theme", "usr/share/karamba-rs/themes/", "644"],
     ["README.md", "usr/share/doc/karamba-rs/", "644"],
 ]

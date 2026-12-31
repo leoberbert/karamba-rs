@@ -127,8 +127,17 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
                     .and_then(|z| z.parse::<f32>().ok())
                     .filter(|z| z.is_finite())
                     .map_or(1.0, |z| z.max(1.0));
+                // Extension `ICON=name ICONSIZE=n`: an icon from the desktop's icon theme.
+                let path = match lp.get_string("ICON").filter(|s| !s.is_empty()) {
+                    Some(name) => format!(
+                        "{}{}:{name}",
+                        crate::render::image::ICON_PREFIX,
+                        lp.get_int("ICONSIZE", 22).clamp(8, 256)
+                    ),
+                    None => lp.get_string("PATH").unwrap_or_default(),
+                };
                 let m = meter(MeterKind::Image {
-                    path: lp.get_string("PATH").unwrap_or_default(),
+                    path,
                     zoom,
                     tooltip: lp.get_string("TOOLTIP").filter(|t| !t.is_empty()),
                     roll,
@@ -470,6 +479,23 @@ mod tests {
         .unwrap();
         let pos: Vec<_> = t.meters.iter().map(|m| (m.x, m.y)).collect();
         assert_eq!(pos, vec![(16, 26), (15, 25), (5, 5)]);
+    }
+
+    #[test]
+    fn image_icon_names_a_theme_icon() {
+        let t = parse(
+            "karamba w=10 h=10\nimage icon=cpu iconsize=20 path=x.png\nimage icon=computer\nimage path=a.png",
+        )
+        .unwrap();
+        let paths: Vec<_> = t
+            .meters
+            .iter()
+            .map(|m| match &m.kind {
+                MeterKind::Image { path, .. } => path.as_str(),
+                k => panic!("{k:?}"),
+            })
+            .collect();
+        assert_eq!(paths, ["icon:20:cpu", "icon:22:computer", "a.png"]);
     }
 
     #[test]

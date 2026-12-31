@@ -10,7 +10,7 @@ Monitores de sistema e docks com os temas `.theme` de sempre, em Rust, leve e se
 ![Wayland](https://img.shields.io/badge/Wayland-layer--shell-4C566A?logo=wayland&logoColor=white&labelColor=2E3440)
 ![X11](https://img.shields.io/badge/X11-XFCE%20%C2%B7%20MATE-4C566A?logo=xdotorg&logoColor=white&labelColor=2E3440)
 ![Debian](https://img.shields.io/badge/pacote-.deb-4C566A?logo=debian&logoColor=white&labelColor=2E3440)
-![Licença](https://img.shields.io/badge/Licen%C3%A7a-GPL--2.0--ou--posterior-4C566A?labelColor=2E3440)
+[![Licença](https://img.shields.io/badge/Licen%C3%A7a-GPL--2.0--ou--posterior-4C566A?labelColor=2E3440)](LICENSE)
 
 [Telas](#telas) · [A dock](#a-dock) · [Compilar](#compilar-arch-linux) · [Executar](#executar) · [Compatibilidade](#compatibilidade-com-o-formato-theme)
 
@@ -36,7 +36,7 @@ numa janela dock (X11: XFCE, MATE, LXQt, Openbox...), com transparência real.
 | | |
 | --- | --- |
 | ![Dock com o ícone do Firefox aumentado e o rótulo acima](docs/imagens/dock-zoom.webp) Aumento dos ícones ao passar o mouse | ![Menu da dock aberto sobre o ícone do Firefox](docs/imagens/menu.webp) Menu da dock (botão direito) |
-| ![Lista de aplicativos filtrada pela busca "any"](docs/imagens/adicionar.webp) Adicionar aplicativo, com busca | ![Monitor lateral com relógio, CPU, memória, discos e rede](docs/imagens/lateral.webp) Monitor lateral (`kurumin_classic`) |
+| ![Lista de aplicativos filtrada pela busca "any"](docs/imagens/adicionar.webp) Adicionar aplicativo, com busca | ![Monitor lateral no layout do Kurumin: sistema, CPU, memória, disco, rede, tempo ligado, hora, desligar e ajuda](docs/imagens/lateral.webp) Monitor lateral (`kurumin_classic`) |
 
 ## A dock
 
@@ -228,6 +228,7 @@ esquisitices — por exemplo `value=""` exibe `""`.
 | `DEFAULTFONT`, `TEXT` (fonte, `fontsize` em pixels, cor, `align`, `shadow`, `bgcolor`) | ✓ |
 | `IMAGE` (PNG/JPEG, caminho vindo de sensor, `pathroll`/`xroll`/`yroll`, `tooltip`) | ✓ — o tooltip aparece após 700 ms e fica dentro da área do widget |
 | `IMAGE zoom= w= h= tooltip=` (extensão) | ✓ aumento estilo Mac ao passar o mouse |
+| `IMAGE icon= iconsize=` (extensão) | ✓ ícone do tema de ícones do sistema (PNG/SVG), no lugar de `path` |
 | `DOCK`, `DOCKAPP` (extensão) | ✓ dock de aplicativos instalados, editável pelo menu |
 | `BAR` (imagem ladrilhada, `vertical`, animação de 1 px a cada 5 ms) | ✓ + extensão `color=` sem `path` |
 | `GRAPH` (`points`, `min`, `max`, `plot`, `scroll`, `color`, `fillcolor`) | ✓ |
@@ -277,7 +278,11 @@ src/
   x11/               janelas dock (x11rb), struts, ARGB ou pseudo-transparência, SHAPE
   position.rs        posição salva (~/.config/karamba-rs/<tema>.rc)
   watch.rs           inotify para hot-reload
-examples/kurumin_classic.theme   monitor lateral de exemplo (+ imagens em kurumin_classic/)
+examples/kurumin_classic.theme   monitor lateral no layout do Kurumin original
 examples/kurumin_dock.theme      dock central inferior de aplicativos instalados
 docs/imagens/                    capturas usadas neste README
 ```
+
+## Licença
+
+GPL-2.0 ou posterior, como o SuperKaramba original. Texto completo em [LICENSE](LICENSE).
