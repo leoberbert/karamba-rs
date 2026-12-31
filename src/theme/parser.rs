@@ -95,6 +95,9 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
                 let m = meter(MeterKind::ClickArea {
                     onclick: lp.get_string("ONCLICK").unwrap_or_default(),
                     preview: lp.get_bool("PREVIEW", false),
+                    hover: lp
+                        .get_color("HOVERCOLOR")
+                        .map(|c| (c, lp.get_int("HOVERRADIUS", 8).max(0))),
                 });
                 p.push_meter(
                     &lp,

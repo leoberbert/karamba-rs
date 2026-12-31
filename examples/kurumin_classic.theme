@@ -2,6 +2,7 @@
 # Mesma ordem do original: sistema, CPU, memória, disco, rede, tempo ligado, hora,
 # desligar e ajuda. Cada bloco tem um ícone do tema de ícones do sistema (extensão
 # ICON=) e o texto à direita, sem fundo: a sombra garante a leitura sobre o papel de parede.
+# Os blocos clicáveis ganham um fundo claro ao passar o mouse (extensão HOVERCOLOR=).
 
 karamba x=0 y=14 w=186 h=446 right=true locked=true interval=1000
 
@@ -9,85 +10,87 @@ defaultfont font="Inter" fontsize=11 color=255,255,255 bgcolor=4,16,30,235 shado
 
 # ---- Sistema ----------------------------------------------------------------
 <group> x=9 y=6
-image x=0 y=2 icon=computer iconsize=20
-text x=29 y=0 sensor=program program="v=$(cat /usr/lib/curumim/versao 2>/dev/null) && echo %quoteCurumim $v%quote || (. /etc/os-release && echo %quote$NAME%quote)" line=1 interval=600000 font="Inter:bold"
-text x=29 y=14 sensor=program program="uname -r | sed 's/[-+].*//'" line=1 format="Kernel %1" interval=600000
-text x=29 y=28 sensor=program program="echo $(nproc) $(awk -F: '/^cpu MHz/ {printf %quote%d%quote, $2; exit}' /proc/cpuinfo)" line=1 format="%1 núcleos @ %2 MHz" interval=5000
+image x=0 y=-1 icon=computer iconsize=26
+text x=35 y=0 sensor=program program="v=$(cat /usr/lib/curumim/versao 2>/dev/null) && echo %quoteCurumim $v%quote || (. /etc/os-release && echo %quote$NAME%quote)" line=1 interval=600000 font="Inter:bold"
+text x=35 y=14 sensor=program program="uname -r | sed 's/[-+].*//'" line=1 format="Kernel %1" interval=600000
+text x=35 y=28 sensor=program program="echo $(nproc) $(awk -F: '/^cpu MHz/ {printf %quote%d%quote, $2; exit}' /proc/cpuinfo)" line=1 format="%1 núcleos @ %2 MHz" interval=5000
 </group>
 
 # ---- CPU (clique abre o btop) -------------------------------------------------
 <group> x=9 y=58
-image x=0 y=2 icon=cpu iconsize=20
-text x=29 y=0 sensor=cpu format="cpu: %load%"
-bar x=29 y=16 w=122 h=26 value=100 color=60,85,110,200
-bar x=30 y=17 w=120 h=24 value=100 color=7,18,28,230
-graph x=30 y=17 w=120 h=24 points=60 sensor=cpu color=74,222,128 fillcolor=74,222,128,90
-clickarea x=0 y=0 w=160 h=44 onclick="x-terminal-emulator -e btop || foot btop || xterm -e top"
+image x=0 y=-1 icon=cpu iconsize=26
+text x=35 y=0 sensor=cpu format="cpu: %load%"
+bar x=35 y=16 w=122 h=26 value=100 color=60,85,110,200
+bar x=36 y=17 w=120 h=24 value=100 color=7,18,28,230
+graph x=36 y=17 w=120 h=24 points=60 sensor=cpu color=74,222,128 fillcolor=74,222,128,90
+clickarea x=-6 y=-5 w=174 h=54 hovercolor=225,238,250,64 hoverradius=10 onclick="x-terminal-emulator -e btop || foot btop || xterm -e top"
 </group>
 
-# ---- Memória ------------------------------------------------------------------
+# ---- Memória (clique abre o btop) ------------------------------------------------------------------
 <group> x=9 y=112
-image x=0 y=2 icon=media-flash iconsize=20
-text x=29 y=0 sensor=memory format="%umb / %tm MB"
-bar x=29 y=16 w=122 h=10 value=100 color=60,85,110,200
-bar x=30 y=17 w=120 h=8 value=100 color=7,18,28,230
-bar x=30 y=17 w=120 h=8 sensor=memory format="%umb" color=74,222,128
+image x=0 y=-1 icon=media-flash iconsize=26
+text x=35 y=0 sensor=memory format="%umb / %tm MB"
+bar x=35 y=16 w=122 h=10 value=100 color=60,85,110,200
+bar x=36 y=17 w=120 h=8 value=100 color=7,18,28,230
+bar x=36 y=17 w=120 h=8 sensor=memory format="%umb" color=74,222,128
+clickarea x=-6 y=-5 w=174 h=36 hovercolor=225,238,250,64 hoverradius=10 onclick="x-terminal-emulator -e btop || foot btop || xterm -e top"
 </group>
 
 # ---- Disco (clique abre o gerenciador de arquivos) -----------------------------
 <group> x=9 y=148
-image x=0 y=2 icon=drive-harddisk iconsize=20
-text x=29 y=0 sensor=disk mountpoint=/ format="disco: %tg GB"
-text x=29 y=14 sensor=disk mountpoint=/ format="livre: %fp%"
-bar x=29 y=30 w=122 h=10 value=100 color=60,85,110,200
-bar x=30 y=31 w=120 h=8 value=100 color=7,18,28,230
-bar x=30 y=31 w=120 h=8 sensor=disk mountpoint=/ format="%up" color=74,222,128
-clickarea x=0 y=0 w=160 h=42 onclick="xdg-open computer:/// || xdg-open /"
+image x=0 y=-1 icon=drive-harddisk iconsize=26
+text x=35 y=0 sensor=disk mountpoint=/ format="disco: %tg GB"
+text x=35 y=14 sensor=disk mountpoint=/ format="livre: %fp%"
+bar x=35 y=30 w=122 h=10 value=100 color=60,85,110,200
+bar x=36 y=31 w=120 h=8 value=100 color=7,18,28,230
+bar x=36 y=31 w=120 h=8 sensor=disk mountpoint=/ format="%up" color=74,222,128
+clickarea x=-6 y=-5 w=174 h=52 hovercolor=225,238,250,64 hoverradius=10 onclick="xdg-open computer:/// || xdg-open /"
 </group>
 
 # ---- Rede ---------------------------------------------------------------------
 <group> x=9 y=198
-image x=0 y=1 icon=network-wired iconsize=20
-text x=29 y=0 sensor=network format="ip: %ip"
-bar x=29 y=16 w=122 h=34 value=100 color=60,85,110,200
-bar x=30 y=17 w=120 h=32 value=100 color=7,18,28,230
-text x=36 y=18 value="↓" font="JetBrains Mono" color=250,204,21 shadow=0
-text x=144 y=18 sensor=network format="%in KB/s" decimals=1 align=right font="JetBrains Mono" color=250,204,21 shadow=0
-text x=36 y=33 value="↑" font="JetBrains Mono" color=74,222,128 shadow=0
-text x=144 y=33 sensor=network format="%out KB/s" decimals=1 align=right font="JetBrains Mono" color=74,222,128 shadow=0
-text x=29 y=56 value="in:" color=250,204,21
-text x=144 y=56 sensor=program program="d=$(awk '$2 == %quote00000000%quote {print $1; exit}' /proc/net/route); awk -v d=%quote$d:%quote '$1 == d {printf %quote%.2f %.2f%quote, $2 / 1048576, $10 / 1048576}' /proc/net/dev" line=1 format="%1 MB" align=right interval=2000
-text x=29 y=70 value="out:" color=74,222,128
-text x=144 y=70 sensor=program program="d=$(awk '$2 == %quote00000000%quote {print $1; exit}' /proc/net/route); awk -v d=%quote$d:%quote '$1 == d {printf %quote%.2f %.2f%quote, $2 / 1048576, $10 / 1048576}' /proc/net/dev" line=1 format="%2 MB" align=right interval=2000
-clickarea x=0 y=0 w=160 h=84 onclick="nm-connection-editor"
+image x=0 y=-1 icon=network-wired iconsize=26
+text x=35 y=0 sensor=network format="ip: %ip"
+bar x=35 y=16 w=122 h=34 value=100 color=60,85,110,200
+bar x=36 y=17 w=120 h=32 value=100 color=7,18,28,230
+text x=42 y=18 value="↓" font="JetBrains Mono" color=250,204,21 shadow=0
+text x=150 y=18 sensor=network format="%in KB/s" decimals=1 align=right font="JetBrains Mono" color=250,204,21 shadow=0
+text x=42 y=33 value="↑" font="JetBrains Mono" color=74,222,128 shadow=0
+text x=150 y=33 sensor=network format="%out KB/s" decimals=1 align=right font="JetBrains Mono" color=74,222,128 shadow=0
+text x=35 y=56 value="in:" color=250,204,21
+text x=150 y=56 sensor=program program="d=$(awk '$2 == %quote00000000%quote {print $1; exit}' /proc/net/route); awk -v d=%quote$d:%quote '$1 == d {printf %quote%.2f %.2f%quote, $2 / 1048576, $10 / 1048576}' /proc/net/dev" line=1 format="%1 MB" align=right interval=2000
+text x=35 y=70 value="out:" color=74,222,128
+text x=150 y=70 sensor=program program="d=$(awk '$2 == %quote00000000%quote {print $1; exit}' /proc/net/route); awk -v d=%quote$d:%quote '$1 == d {printf %quote%.2f %.2f%quote, $2 / 1048576, $10 / 1048576}' /proc/net/dev" line=1 format="%2 MB" align=right interval=2000
+clickarea x=-6 y=-5 w=174 h=94 hovercolor=225,238,250,64 hoverradius=10 onclick="nm-connection-editor"
 </group>
 
 # ---- Tempo ligado ---------------------------------------------------------------
 <group> x=9 y=294
-image x=0 y=2 icon=preferences-system-time iconsize=20
-text x=29 y=0 value="ligado há"
-text x=29 y=14 sensor=uptime format="%dd %hh %mmin"
+image x=0 y=-1 icon=preferences-system-time iconsize=26
+text x=35 y=0 value="ligado há"
+text x=35 y=14 sensor=uptime format="%dd %hh %mmin"
 </group>
 
-# ---- Hora e data ----------------------------------------------------------------
+# ---- Hora e data (clique abre o calendário) ----------------------------------------------------------------
 <group> x=9 y=332
-image x=0 y=2 icon=office-calendar iconsize=20
-text x=29 y=0 sensor=time format="hh:mm:ss"
-text x=29 y=14 sensor=time format="ddd, dd/MM/yyyy"
+image x=0 y=-1 icon=office-calendar iconsize=26
+text x=35 y=0 sensor=time format="hh:mm:ss"
+text x=35 y=14 sensor=time format="ddd, dd/MM/yyyy"
+clickarea x=-6 y=-5 w=174 h=38 hovercolor=225,238,250,64 hoverradius=10 onclick="pkill -x curumim-calenda || curumim-calendario"
 </group>
 
 # ---- Desligar (o curumim-sair pergunta antes de desligar ou reiniciar) -----------
 <group> x=9 y=370
-image x=0 y=2 icon=system-shutdown iconsize=20
-text x=29 y=0 value=":. Desligar"
-text x=29 y=14 value=":. Reiniciar"
-clickarea x=0 y=0 w=160 h=28 onclick="curumim-sair"
+image x=0 y=-1 icon=system-shutdown iconsize=26
+text x=35 y=0 value=":. Desligar"
+text x=35 y=14 value=":. Reiniciar"
+clickarea x=-6 y=-5 w=174 h=38 hovercolor=225,238,250,64 hoverradius=10 onclick="curumim-sair"
 </group>
 
 # ---- Ajuda ----------------------------------------------------------------------
 <group> x=9 y=408
-image x=0 y=2 icon=system-help iconsize=20
-text x=29 y=0 value=":. Dúvidas?"
-text x=29 y=14 value=":. Leia o manual"
-clickarea x=0 y=0 w=160 h=28 onclick="curumim-manual || xdg-open https://github.com/leoberbert/curumim"
+image x=0 y=-1 icon=system-help iconsize=26
+text x=35 y=0 value=":. Dúvidas?"
+text x=35 y=14 value=":. Leia o manual"
+clickarea x=-6 y=-5 w=174 h=38 hovercolor=225,238,250,64 hoverradius=10 onclick="curumim-manual || xdg-open https://github.com/leoberbert/curumim"
 </group>

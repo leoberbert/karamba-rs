@@ -55,6 +55,9 @@ pub enum State {
         preview: bool,
         /// Magnified icon the area follows (index in the zoom row).
         link: Option<usize>,
+        hover: Option<(Color, i32)>,
+        /// The pointer is over the area (only tracked with `hover`).
+        lit: bool,
     },
 }
 
@@ -391,11 +394,17 @@ impl Widget {
                     plot_down,
                     scroll_left,
                 },
-                MeterKind::ClickArea { onclick, preview } => State::Click {
+                MeterKind::ClickArea {
+                    onclick,
+                    preview,
+                    hover,
+                } => State::Click {
                     value: String::new(),
                     onclick,
                     preview,
                     link: None,
+                    hover,
+                    lit: false,
                 },
             };
             let mut m = Meter {
@@ -750,6 +759,17 @@ impl Widget {
                     r.active = inside;
                     self.dirty = true;
                 }
+            }
+            let over = at.is_some_and(|(x, y)| m.contains(x, y));
+            if let State::Click {
+                hover: Some(_),
+                lit,
+                ..
+            } = &mut m.state
+                && *lit != over
+            {
+                *lit = over;
+                self.dirty = true;
             }
         }
         let target = at.and_then(|(x, y)| {
@@ -1113,6 +1133,8 @@ fn dock_meters(
                 onclick: crate::apps::command_line(app),
                 preview: false,
                 link: None,
+                hover: None,
+                lit: false,
             },
         ));
     }

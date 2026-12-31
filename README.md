@@ -233,6 +233,7 @@ esquisitices — por exemplo `value=""` exibe `""`.
 | `BAR` (imagem ladrilhada, `vertical`, animação de 1 px a cada 5 ms) | ✓ + extensão `color=` sem `path` |
 | `GRAPH` (`points`, `min`, `max`, `plot`, `scroll`, `color`, `fillcolor`) | ✓ |
 | `CLICKAREA` (`onclick`, `%v`, `%named:`, `preview`) | ✓ |
+| `CLICKAREA hovercolor= hoverradius=` (extensão) | ✓ fundo arredondado ao passar o mouse, atrás dos outros elementos (como na Waybar) |
 | `<GROUP>`, `THEME path=`, `SENSOR=PROGRAM` nomeado | ✓ |
 | `RICHTEXT` | texto simples (tags removidas) |
 | `INPUT`, `CLICKMAP`, scripts Python/Kross, `.mo` de tradução | não suportados |

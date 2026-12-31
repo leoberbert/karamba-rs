@@ -152,6 +152,9 @@ pub enum MeterKind {
     ClickArea {
         onclick: String,
         preview: bool,
+        /// Extension `HOVERCOLOR=r,g,b,a HOVERRADIUS=n`: rounded highlight drawn behind
+        /// the area's meters while the pointer is over it.
+        hover: Option<(Color, i32)>,
     },
 }
 

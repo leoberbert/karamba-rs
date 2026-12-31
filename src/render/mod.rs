@@ -60,6 +60,23 @@ pub fn draw_widget(w: &Widget, pm: &mut Pixmap, ox: i32, oy: i32, text: &mut Tex
         .dock
         .as_ref()
         .map_or((&[], 1.0), |d| (&d.background, d.opacity));
+    // Hover highlights go under everything, like a Waybar module's background.
+    for m in w.meters.iter().filter(|m| !m.hidden) {
+        if let State::Click {
+            hover: Some((c, radius)),
+            lit: true,
+            ..
+        } = &m.state
+        {
+            let r = crate::zoom::RectF {
+                x: (ox + m.x) as f32,
+                y: (oy + m.y) as f32,
+                w: m.w as f32,
+                h: m.h as f32,
+            };
+            crate::menu::fill_round(pm, r, *radius as f32, *c);
+        }
+    }
     for (i, m) in w.meters.iter().enumerate().filter(|(_, m)| !m.hidden) {
         match &m.state {
             State::Image { img: Some(img), .. } if fade < 1.0 && background.contains(&i) => {
