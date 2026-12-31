@@ -542,13 +542,16 @@ impl Wayland {
     }
 
     /// Output-relative top-left position of a surface, when its anchoring allows computing it.
-    fn absolute_position(&self, s: &Surface, widget: &Widget) -> Option<(i32, i32)> {
-        let [top, right, bottom, left] = s.placement.margin;
-        let out = s
-            .output
+    fn output_size(&self, s: &Surface) -> Option<(i32, i32)> {
+        s.output
             .as_ref()
             .and_then(|o| self.outputs.info(o))
-            .and_then(|i| i.logical_size);
+            .and_then(|i| i.logical_size)
+    }
+
+    fn absolute_position(&self, s: &Surface, widget: &Widget) -> Option<(i32, i32)> {
+        let [top, right, bottom, left] = s.placement.margin;
+        let out = self.output_size(s);
         let (w, h) = (widget.window.w, widget.window.h);
         let a = s.placement.anchor;
         let x = if a.contains(Anchor::LEFT) {
@@ -646,10 +649,19 @@ fn handle_pointer(app: &mut App, e: &PointerEvent) {
             if dx == 0 && dy == 0 {
                 return;
             }
-            // Drags always run on TOP|LEFT anchoring (see `start_drag`).
+            // Drags always run on TOP|LEFT anchoring (see `start_drag`). Kept on the
+            // output: late configures can repeat a delta and push the widget off-screen.
+            let (max_x, max_y) = app.backend.output_size(&app.views[i].win).map_or(
+                (i32::MAX, i32::MAX),
+                |(w, h)| {
+                    let cfg = &app.views[i].widget.window;
+                    ((w - cfg.w).max(0), (h - cfg.h).max(0))
+                },
+            );
+            let s = &mut app.views[i].win;
             let p = &mut s.placement;
-            p.margin[3] = (p.margin[3] + dx).max(0);
-            p.margin[0] = (p.margin[0] + dy).max(0);
+            p.margin[3] = (p.margin[3] + dx).clamp(0, max_x);
+            p.margin[0] = (p.margin[0] + dy).clamp(0, max_y);
             let [t, r, b, l] = p.margin;
             s.layer.set_margin(t, r, b, l);
             s.layer.commit();
