@@ -52,6 +52,7 @@ baixo. Tudo se ajusta pelo botão direito, sem editar arquivos:
 | **Ocultar automaticamente** | a dock desce para fora da tela após ~1 s sem uso e volta ao levar o mouse até a borda |
 | **Ocultar sob janelas** | *intellihide*, como no Ubuntu: só se esconde enquanto uma janela a cobre |
 | **Tamanho dos ícones** | de 24 a 96 px, com − e +, sem fechar o menu |
+| **Distância da borda** | sobe (+) ou desce (−) a dock de 2 em 2 px, por exemplo para afastá-la de um painel; fica em `dockOffset=` no `.rc`, que também pode ser editado à mão |
 | **Recarregar dock** / **Fechar dock** | relê o tema / fecha a dock (pede um segundo clique) |
 
 As escolhas ficam em `~/.config/karamba-rs/`: a lista de aplicativos em

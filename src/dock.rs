@@ -19,6 +19,8 @@ pub struct Dock {
     pub icon_size: i32,
     /// Size of the widget with the largest icons the menu offers (bottom bars).
     pub max_size: Option<(i32, i32)>,
+    /// Bottom docks: distance added to the theme's gap to the edge, and its minimum.
+    pub offset: Option<(i32, i32)>,
     /// Auto-hide: slides below the screen edge when unused.
     pub autohide: bool,
     /// Intellihide: hides only while a window covers the dock.
@@ -35,6 +37,9 @@ pub struct Dock {
 pub const ICON_MIN: i32 = 24;
 pub const ICON_MAX: i32 = 96;
 pub const ICON_STEP: i32 = 8;
+/// Highest "Distance From Edge" (px) and its step in the menu.
+pub const OFFSET_MAX: i32 = 400;
+pub const OFFSET_STEP: i32 = 2;
 
 /// Room above the icons of a bottom bar: magnified icons and their label.
 pub fn headroom(def: &DockDef) -> i32 {

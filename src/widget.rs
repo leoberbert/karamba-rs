@@ -427,6 +427,16 @@ impl Widget {
         let dock = theme.dock.take().map(|mut def| {
             let saved = crate::position::load(&id);
             let gap = theme.window.h - def.y - def.icon_size;
+            // Distance from the edge chosen in the menu: grows (or eats) the gap below.
+            let offset_min = -gap.max(0);
+            let offset = if theme.window.bottombar {
+                saved
+                    .offset
+                    .unwrap_or(0)
+                    .clamp(offset_min, crate::dock::OFFSET_MAX)
+            } else {
+                0
+            };
             if let Some(v) = saved.icon_size {
                 def.icon_size = v.clamp(16, 128);
             }
@@ -438,6 +448,7 @@ impl Widget {
                 def.y = head;
                 theme.window.h = head + def.icon_size + gap.max(0);
             }
+            theme.window.h += offset;
             let all = crate::apps::installed();
             let apps = crate::dock::resolve(&def, crate::position::dock_apps(&id).as_deref(), &all);
             theme.window.w = crate::dock::width(&def, apps.len());
@@ -451,7 +462,7 @@ impl Widget {
                     shelf: None,
                     ..def
                 };
-                let h = crate::dock::headroom(&big) + big.icon_size + gap.max(0);
+                let h = crate::dock::headroom(&big) + big.icon_size + gap.max(0) + offset;
                 (
                     crate::dock::width(&big, apps.len()).max(theme.window.w),
                     h.max(theme.window.h),
@@ -479,6 +490,7 @@ impl Widget {
                 opacity: if transparent { 0.0 } else { 1.0 },
                 icon_size: def.icon_size,
                 max_size,
+                offset: theme.window.bottombar.then_some((offset, offset_min)),
             }
         });
         let zoom = zoom_row(&theme.window, &mut meters, zoomed);

@@ -16,6 +16,9 @@ pub struct Saved {
     pub icon_size: Option<i32>,
     /// Dock slides away when unused (menu "Auto-hide").
     pub hide: DockHide,
+    /// Extra distance (px) between a bottom dock and the screen edge, negative moves
+    /// it down (menu "Distance From Edge").
+    pub offset: Option<i32>,
 }
 
 /// How a dock gets out of the way (menu "Auto-hide" / "Hide Under Windows").
@@ -79,6 +82,7 @@ pub fn parse(text: &str) -> Saved {
     let mut transparent = false;
     let mut hide = DockHide::Off;
     let mut icon_size = None;
+    let mut offset = None;
     for line in text.lines().map(str::trim) {
         if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = s;
@@ -93,6 +97,7 @@ pub fn parse(text: &str) -> Saved {
             ("internal", "lockedPosition") => locked = Some(v.trim() == "true"),
             ("internal", "dockTransparent") => transparent = v.trim() == "true",
             ("internal", "dockIconSize") => icon_size = v.trim().parse().ok(),
+            ("internal", "dockOffset") => offset = v.trim().parse().ok(),
             ("internal", "dockAutoHide") => {
                 hide = match v.trim() {
                     "true" => DockHide::Auto,
@@ -109,12 +114,18 @@ pub fn parse(text: &str) -> Saved {
         transparent,
         icon_size,
         hide,
+        offset,
     }
 }
 
 fn serialize(s: &Saved) -> String {
     let mut out = String::new();
-    if s.locked.is_some() || s.transparent || s.icon_size.is_some() || s.hide != DockHide::Off {
+    if s.locked.is_some()
+        || s.transparent
+        || s.icon_size.is_some()
+        || s.hide != DockHide::Off
+        || s.offset.is_some()
+    {
         out.push_str("[internal]\n");
     }
     if let Some(l) = s.locked {
@@ -125,6 +136,9 @@ fn serialize(s: &Saved) -> String {
     }
     if let Some(v) = s.icon_size {
         out.push_str(&format!("dockIconSize={v}\n"));
+    }
+    if let Some(v) = s.offset {
+        out.push_str(&format!("dockOffset={v}\n"));
     }
     match s.hide {
         DockHide::Off => {}
@@ -178,6 +192,10 @@ pub fn save_icon_size(id: &str, px: i32) {
     update(id, |s| s.icon_size = Some(px));
 }
 
+pub fn save_offset(id: &str, px: i32) {
+    update(id, |s| s.offset = Some(px));
+}
+
 pub fn save_hide(id: &str, hide: DockHide) {
     update(id, |s| s.hide = hide);
 }
@@ -193,7 +211,7 @@ mod tests {
     #[test]
     fn parses_and_round_trips_both_sections() {
         let s = parse(
-            "[internal]\nwidgetPosX=1\nlockedPosition=true\ndockTransparent=true\ndockIconSize=48\ndockAutoHide=smart\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
+            "[internal]\nwidgetPosX=1\nlockedPosition=true\ndockTransparent=true\ndockIconSize=48\ndockAutoHide=smart\ndockOffset=-6\n[theme]\nwidgetPosX=10\nwidgetPosY=-3\n",
         );
         assert_eq!(
             s,
@@ -203,6 +221,7 @@ mod tests {
                 transparent: true,
                 icon_size: Some(48),
                 hide: DockHide::Smart,
+                offset: Some(-6),
             }
         );
         assert_eq!(parse(&serialize(&s)), s);

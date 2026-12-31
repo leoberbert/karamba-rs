@@ -29,6 +29,7 @@ pub enum Action {
     SetHide(crate::position::DockHide),
     /// Dock icon size in px.
     DockIconSize(i32),
+    DockOffset(i32),
     /// Moves dock item `.0` by `.1` places.
     DockMove(usize, isize),
     /// Appends a desktop entry to the dock (from the picker).
@@ -76,6 +77,8 @@ pub struct DockEntries {
     pub transparent: Option<bool>,
     /// Icon size (px).
     pub icon_size: i32,
+    /// Bottom docks: extra distance from the edge and its minimum.
+    pub offset: Option<(i32, i32)>,
     /// Hiding mode; `None` where the dock cannot hide (not a bottom bar).
     pub autohide: Option<crate::position::DockHide>,
 }
@@ -86,11 +89,12 @@ struct Stepper {
     min: i32,
     max: i32,
     step: i32,
+    make: fn(i32) -> Action,
 }
 
 impl Stepper {
     fn action(&self) -> Action {
-        Action::DockIconSize(self.value)
+        (self.make)(self.value)
     }
 
     fn label(&self) -> String {
@@ -371,6 +375,7 @@ impl Menu {
                     min: crate::dock::ICON_MIN,
                     max: crate::dock::ICON_MAX,
                     step: crate::dock::ICON_STEP,
+                    make: Action::DockIconSize,
                 }),
                 ..entry(
                     tr("Icon Size", "Tamanho dos ícones"),
@@ -380,6 +385,24 @@ impl Menu {
                     true,
                 )
             });
+            if let Some((offset, min)) = d.offset {
+                entries.push(Entry {
+                    stepper: Some(Stepper {
+                        value: offset,
+                        min,
+                        max: crate::dock::OFFSET_MAX,
+                        step: crate::dock::OFFSET_STEP,
+                        make: Action::DockOffset,
+                    }),
+                    ..entry(
+                        tr("Distance From Edge", "Distância da borda"),
+                        Action::DockOffset(offset),
+                        "go-up",
+                        true,
+                        false,
+                    )
+                });
+            }
         }
         entries.push(entry(
             tr("Update", "Atualizar"),
@@ -710,6 +733,7 @@ mod tests {
             transparent: Some(false),
             icon_size: 64,
             autohide: None,
+            offset: None,
         };
         let m = Menu::new(true, true, Some(dock), &mut text);
         let actions: Vec<_> = m
@@ -737,6 +761,7 @@ mod tests {
                 transparent: None,
                 icon_size: 64,
                 autohide: None,
+                offset: None,
             }),
             &mut text,
         );
@@ -754,6 +779,7 @@ mod tests {
             transparent: None,
             icon_size: 64,
             autohide: None,
+            offset: None,
         };
         let mut m = Menu::new(true, true, Some(dock), &mut text);
         let mid = |m: &Menu, i: usize| (10.0, (m.tops[i] + ROW_H / 2.0) as f64);
@@ -770,6 +796,7 @@ mod tests {
                 transparent: None,
                 icon_size: 64,
                 autohide: None,
+                offset: None,
             }),
             &mut text,
         );
@@ -789,6 +816,7 @@ mod tests {
             transparent: None,
             icon_size: 32,
             autohide: None,
+            offset: Some((0, -10)),
         };
         let mut m = Menu::new(true, true, Some(dock), &mut text);
         let i = m
@@ -808,6 +836,19 @@ mod tests {
         assert_eq!(m.press(minus, y), Press::Stay);
         // The label part of the row does nothing.
         assert_eq!(m.press(20.0, y), Press::Stay);
+        // Distance from the edge: 2 px steps, down to the theme's gap.
+        let i = m
+            .entries
+            .iter()
+            .position(|e| e.action == Action::DockOffset(0))
+            .unwrap();
+        let y = (m.tops[i] + ROW_H / 2.0) as f64;
+        assert_eq!(m.press(right - 5.0, y), Press::Apply(Action::DockOffset(2)));
+        for _ in 0..5 {
+            m.press(minus, y);
+        }
+        assert_eq!(m.press(minus, y), Press::Apply(Action::DockOffset(-10)));
+        assert_eq!(m.press(minus, y), Press::Stay);
     }
 
     #[test]
@@ -819,6 +860,7 @@ mod tests {
             transparent: None,
             icon_size: 64,
             autohide: None,
+            offset: None,
         };
         let mut m = Menu::new(true, true, Some(dock), &mut text);
         let last = m.entries.len() - 1;

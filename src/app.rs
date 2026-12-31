@@ -513,6 +513,7 @@ impl<B: Backend> App<B> {
             len: d.apps.len(),
             transparent: (!d.background.is_empty()).then_some(d.transparent),
             icon_size: d.icon_size,
+            offset: d.offset,
             autohide: v
                 .widget
                 .window
@@ -748,6 +749,12 @@ impl<B: Backend> App<B> {
             Action::DockIconSize(px) => {
                 let v = &mut self.views[i];
                 position::save_icon_size(&v.widget.id, px);
+                v.reload = true;
+                self.reload_marked();
+            }
+            Action::DockOffset(px) => {
+                let v = &mut self.views[i];
+                position::save_offset(&v.widget.id, px);
                 v.reload = true;
                 self.reload_marked();
             }
