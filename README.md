@@ -12,7 +12,7 @@ Monitores de sistema e docks com os temas `.theme` de sempre, em Rust, leve e se
 ![Debian](https://img.shields.io/badge/pacote-.deb-4C566A?logo=debian&logoColor=white&labelColor=2E3440)
 [![Licença](https://img.shields.io/badge/Licen%C3%A7a-GPL--2.0--ou--posterior-4C566A?labelColor=2E3440)](LICENSE)
 
-[Telas](#telas) · [A dock](#a-dock) · [Compilar](#compilar-arch-linux) · [Executar](#executar) · [Compatibilidade](#compatibilidade-com-o-formato-theme)
+[Telas](#telas) · [A dock](#a-dock) · [Monitor lateral](#monitor-lateral) · [Configuração](#configuração) · [Compilar](#compilar-arch-linux) · [Executar](#executar) · [Compatibilidade](#compatibilidade-com-o-formato-theme)
 
 </div>
 
@@ -58,6 +58,125 @@ baixo. Tudo se ajusta pelo botão direito, sem editar arquivos:
 As escolhas ficam em `~/.config/karamba-rs/`: a lista de aplicativos em
 `kurumin_dock.dock` e as opções em `kurumin_dock.rc`. Detalhes de cada opção estão em
 [Docks](#docks-barra-central).
+
+## Monitor lateral
+
+O tema `examples/kurumin_classic.theme` refaz o monitor do Kurumin Linux no canto
+superior direito, atrás das janelas (como a área de trabalho). De cima para baixo:
+
+| Bloco | Mostra | Ao clicar |
+| --- | --- | --- |
+| Sistema | nome e versão (`/usr/lib/curumim/versao`; fora do Curumim, o `NAME` de `/etc/os-release`), kernel, núcleos e MHz | — |
+| CPU | uso em % e gráfico | btop num terminal |
+| Memória | usado / total em MB e barra | btop num terminal |
+| Disco | tamanho e espaço livre de `/`, com barra | gerenciador de arquivos |
+| Rede | IP, velocidade ↓/↑ e total recebido/enviado (in/out) | `nm-connection-editor` |
+| Ligado há | tempo desde o boot | — |
+| Hora/data | relógio e data | `curumim-calendario` |
+| Desligar / Reiniciar | — | `curumim-sair` (menu que pergunta antes) |
+| Dúvidas / manual | — | `curumim-manual` |
+
+Os ícones vêm do tema de ícones do sistema (Papirus no Curumim) e a fonte é a Inter;
+sem elas, o fontconfig e o tema de ícones escolhem substitutos. Os blocos clicáveis
+ganham um fundo claro ao passar o mouse.
+
+## Configuração
+
+### Arquivos
+
+| Arquivo | Conteúdo | Quem escreve |
+| --- | --- | --- |
+| `/usr/share/karamba-rs/themes/*.theme` | temas instalados pelo pacote | o pacote |
+| `~/.local/share/karamba-rs/themes/*.theme` | temas do usuário; um tema aqui tem prioridade sobre o de mesmo nome em `/usr/share` | você |
+| `~/.config/karamba-rs/<tema>.rc` | opções escolhidas no menu e posição salva | o menu (pode editar à mão) |
+| `~/.config/karamba-rs/<tema>.dock` | lista de aplicativos da dock, um ID de `.desktop` por linha | o menu (pode editar à mão) |
+
+Apagar o `.rc` ou o `.dock` volta ao que o tema define. O tema é relido sozinho ao ser
+salvo; depois de editar o `.rc` ou o `.dock` à mão, use **Recarregar** no menu (ou
+`pkill -HUP karamba-rs`).
+
+### Opções do `.rc`
+
+```ini
+[internal]
+lockedPosition=true
+dockTransparent=true
+dockIconSize=56
+dockOffset=12
+dockAutoHide=smart
+[theme]
+widgetPosX=1600
+widgetPosY=40
+```
+
+| Chave | Item do menu | Valores |
+| --- | --- | --- |
+| `lockedPosition` | Posição travada | `true` / `false` (widgets que podem ser arrastados) |
+| `dockTransparent` | Dock transparente | `true` |
+| `dockIconSize` | Tamanho dos ícones | 24 a 96 (px) |
+| `dockOffset` | Distância da borda | px; positivo sobe, negativo desce |
+| `dockAutoHide` | Ocultar automaticamente / sob janelas | `true` / `smart` |
+| `widgetPosX`, `widgetPosY` | arrastar o widget | canto superior esquerdo, relativo ao monitor |
+
+Só aparecem as chaves que você mudou; as outras seguem o tema. Não use comentários
+na mesma linha de um valor.
+
+### Posição da dock e painéis
+
+A dock fica centralizada na borda de baixo e reserva essa faixa da tela, então janelas
+maximizadas param acima dela. Um painel na mesma borda (barra de tarefas da Waybar,
+xfce4-panel, mate-panel) também reserva espaço:
+
+- **Wayland:** se o painel estiver na camada `top` (`"layer": "top"` na Waybar, o padrão
+  do Curumim), o compositor reserva o espaço dele primeiro e a dock fica sempre logo
+  acima. Se os dois estiverem na mesma camada, quem fica embaixo depende de quem abriu
+  primeiro; coloque o painel em `top` ou inicie a dock depois dele.
+- **X11:** a dock é posicionada pela borda do monitor, sem contar painéis; use a
+  distância abaixo para subi-la acima do painel.
+
+Para o ajuste fino, use **Distância da borda** no menu da dock: cada clique em + sobe
+2 px e − desce 2 px, até encostar no que estiver embaixo. A dock se move na hora, então
+é só clicar até ela ficar onde você quer. O valor fica em `dockOffset=` no `.rc`; para
+copiar a mesma posição para outra máquina, basta copiar essa linha.
+
+### Mudar o que cada bloco abre
+
+Os comandos estão no próprio tema, nas linhas `clickarea`, como o `on-click` da
+Waybar. Copie o tema para a pasta do usuário e edite a cópia:
+
+```sh
+mkdir -p ~/.local/share/karamba-rs/themes
+cp /usr/share/karamba-rs/themes/kurumin_classic.theme ~/.local/share/karamba-rs/themes/
+```
+
+Cada bloco tem uma linha assim (aqui, a CPU):
+
+```
+clickarea x=-6 y=-5 w=174 h=54 hovercolor=225,238,250,64 hoverradius=10 onclick="x-terminal-emulator -e btop || foot btop || xterm -e top"
+```
+
+Troque só o texto de `onclick` — por exemplo `onclick="kitty htop"`. O comando roda
+com `sh -c`, então `||` (tente o próximo se falhar), `&&` e variáveis funcionam. Para
+um bloco não fazer nada, apague a linha `clickarea` dele; para tirar só o destaque,
+apague `hovercolor=… hoverradius=…`. Ao salvar, o monitor recarrega sozinho. Para
+aspas dentro do comando, use `%quote`.
+
+A dock não tem `onclick`: cada ícone abre o `Exec` do `.desktop` do aplicativo.
+
+### Iniciar com a sessão
+
+O karamba-rs abre vários temas no mesmo processo:
+
+```sh
+karamba-rs kurumin_classic kurumin_dock
+```
+
+| Ambiente | Onde colocar |
+| --- | --- |
+| labwc (Curumim) | `~/.config/labwc/autostart`: `karamba-rs kurumin_classic kurumin_dock &` |
+| niri | `~/.config/niri/config.kdl`: `spawn-at-startup "karamba-rs" "kurumin_classic" "kurumin_dock"` |
+| sway | `~/.config/sway/config`: `exec karamba-rs kurumin_classic kurumin_dock` |
+| XFCE, MATE, LXQt | um `.desktop` em `~/.config/autostart/` com `Exec=karamba-rs kurumin_classic kurumin_dock` |
 
 ## Compilar (Arch Linux)
 
