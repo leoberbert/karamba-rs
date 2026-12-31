@@ -52,6 +52,8 @@ pub struct Options {
     pub output: Option<String>,
     /// Forces CENTER=true on every theme.
     pub center: bool,
+    /// Forces RESERVE=false on every theme.
+    pub no_reserve: bool,
     pub click_through: bool,
     pub watch: bool,
 }
@@ -337,6 +339,7 @@ impl<B: Backend> App<B> {
                 Ok(loaded) => {
                     let mut widget = Widget::new(loaded);
                     widget.window.center |= self.opts.center;
+                    widget.window.no_reserve |= self.opts.no_reserve;
                     pending.extend(
                         widget
                             .subthemes
@@ -406,7 +409,10 @@ impl<B: Backend> App<B> {
         let v = &mut self.views[i];
         v.widget.hide_tip();
         if let Some(cmd) = v.widget.click_at(x, y) {
-            program::launch(&cmd, &v.widget.dir);
+            // Applications start in the user's folder; theme commands, next to the theme.
+            let home = v.widget.dock.is_some().then(|| std::env::var_os("HOME"));
+            let dir = home.flatten().map_or(v.widget.dir.clone(), Into::into);
+            program::launch(&cmd, &dir);
             false
         } else {
             !v.locked
@@ -415,6 +421,7 @@ impl<B: Backend> App<B> {
 
     /// Pointer moved over view `i` (widget coordinates) or left it (`None`).
     pub fn hover(&mut self, i: usize, at: Option<(f64, f64)>) {
+        crate::menu::style::pointer(at.is_some());
         let v = &mut self.views[i];
         let h = v.widget.hover(at);
         if h.input_changed {
@@ -976,6 +983,7 @@ impl<B: Backend> App<B> {
             eprintln!("karamba-rs: reloaded {}", file.display());
             let mut widget = Widget::new(loaded);
             widget.window.center |= self.opts.center;
+            widget.window.no_reserve |= self.opts.no_reserve;
             let locked = self.opts.locked_for(&widget);
             let generation = self.next_generation;
             self.next_generation += 1;

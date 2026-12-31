@@ -93,6 +93,8 @@ pub struct WindowCfg {
     /// Extension `CENTER=true`: center along the anchored edge (docks). The original
     /// only had absolute coordinates, computed for one screen resolution.
     pub center: bool,
+    /// Extension `RESERVE=false`: a bar that lets maximized windows cover its strip.
+    pub no_reserve: bool,
     /// Script step interval (ms). Without scripting it only documents the theme.
     pub interval: i32,
     /// `TEMPUNIT`: 'C' or 'F'.
@@ -255,6 +257,8 @@ pub struct DockDef {
     pub shelf_y: i32,
     /// Rounded translucent panel behind the icons, as in Noctalia's dock.
     pub panel: Option<DockPanel>,
+    /// `TRANSPARENT=true`: starts without the panel/shelf, until the menu says otherwise.
+    pub transparent: bool,
     /// `DOCKAPP IDS="a b c"`: for each slot, the first installed desktop entry is used.
     pub slots: Vec<Vec<String>>,
 }

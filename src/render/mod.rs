@@ -13,12 +13,8 @@ use crate::widget::{Meter, Roll, State, Widget};
 use crate::zoom::{Edge, RectF, ZoomRow};
 use text::{ClipRect, TextRenderer};
 
-const TOOLTIP_BG: Color = Color {
-    r: 20,
-    g: 20,
-    b: 20,
-    a: 190,
-};
+use crate::menu::style::palette;
+
 /// Padding around the label text and distance from the icon.
 const TOOLTIP_PAD: (f32, f32) = (8.0, 3.0);
 const TOOLTIP_GAP: f32 = 4.0;
@@ -275,7 +271,7 @@ fn draw_bubble(
     if let Some(path) = rounded_rect(bubble, bh / 2.0) {
         pm.fill_path(
             &path,
-            &solid(TOOLTIP_BG, true),
+            &solid(palette().label, true),
             FillRule::Winding,
             Transform::identity(),
             None,
@@ -294,7 +290,7 @@ fn draw_bubble(
         label,
         (x + TOOLTIP_PAD.0) as i32,
         (y + TOOLTIP_PAD.1) as i32,
-        Color::WHITE,
+        palette().text,
         all,
     );
 }

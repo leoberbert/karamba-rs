@@ -16,27 +16,27 @@ text x=35 y=14 sensor=program program="uname -r | sed 's/[-+].*//'" line=1 forma
 text x=35 y=28 sensor=program program="echo $(nproc) $(awk -F: '/^cpu MHz/ {printf %quote%d%quote, $2; exit}' /proc/cpuinfo)" line=1 format="%1 núcleos @ %2 MHz" interval=5000
 </group>
 
-# ---- CPU (clique abre o btop) -------------------------------------------------
+# ---- CPU (clique abre o btop; no Curumim, só com o processador) -------------------------------------------------
 <group> x=9 y=58
 image x=0 y=-1 icon=cpu iconsize=26
 text x=35 y=0 sensor=cpu format="cpu: %load%"
 bar x=35 y=16 w=122 h=26 value=100 color=60,85,110,200
 bar x=36 y=17 w=120 h=24 value=100 color=7,18,28,230
 graph x=36 y=17 w=120 h=24 points=60 sensor=cpu color=74,222,128 fillcolor=74,222,128,90
-clickarea x=-6 y=-5 w=174 h=54 hovercolor=225,238,250,64 hoverradius=10 onclick="x-terminal-emulator -e btop || foot btop || xterm -e top"
+clickarea x=-6 y=-5 w=174 h=54 hovercolor=225,238,250,64 hoverradius=10 onclick="curumim-recursos cpu || x-terminal-emulator -e btop || foot btop || xterm -e top"
 </group>
 
-# ---- Memória (clique abre o btop) ------------------------------------------------------------------
+# ---- Memória (clique abre o btop; no Curumim, só com a memória) ------------------------------------------------------------------
 <group> x=9 y=112
 image x=0 y=-1 icon=media-flash iconsize=26
 text x=35 y=0 sensor=memory format="%umb / %tm MB"
 bar x=35 y=16 w=122 h=10 value=100 color=60,85,110,200
 bar x=36 y=17 w=120 h=8 value=100 color=7,18,28,230
 bar x=36 y=17 w=120 h=8 sensor=memory format="%umb" color=74,222,128
-clickarea x=-6 y=-5 w=174 h=36 hovercolor=225,238,250,64 hoverradius=10 onclick="x-terminal-emulator -e btop || foot btop || xterm -e top"
+clickarea x=-6 y=-5 w=174 h=36 hovercolor=225,238,250,64 hoverradius=10 onclick="curumim-recursos memoria || x-terminal-emulator -e btop || foot btop || xterm -e top"
 </group>
 
-# ---- Disco (clique abre o gerenciador de arquivos) -----------------------------
+# ---- Disco (clique abre o gerenciador de arquivos; no Curumim, leitura e gravação) ---
 <group> x=9 y=148
 image x=0 y=-1 icon=drive-harddisk iconsize=26
 text x=35 y=0 sensor=disk mountpoint=/ format="disco: %tg GB"
@@ -44,7 +44,7 @@ text x=35 y=14 sensor=disk mountpoint=/ format="livre: %fp%"
 bar x=35 y=30 w=122 h=10 value=100 color=60,85,110,200
 bar x=36 y=31 w=120 h=8 value=100 color=7,18,28,230
 bar x=36 y=31 w=120 h=8 sensor=disk mountpoint=/ format="%up" color=74,222,128
-clickarea x=-6 y=-5 w=174 h=52 hovercolor=225,238,250,64 hoverradius=10 onclick="xdg-open computer:/// || xdg-open /"
+clickarea x=-6 y=-5 w=174 h=52 hovercolor=225,238,250,64 hoverradius=10 onclick="curumim-recursos disco || xdg-open computer:/// || xdg-open /"
 </group>
 
 # ---- Rede ---------------------------------------------------------------------
@@ -61,7 +61,7 @@ text x=35 y=56 value="in:" color=250,204,21
 text x=150 y=56 sensor=program program="d=$(awk '$2 == %quote00000000%quote {print $1; exit}' /proc/net/route); awk -v d=%quote$d:%quote '$1 == d {printf %quote%.2f %.2f%quote, $2 / 1048576, $10 / 1048576}' /proc/net/dev" line=1 format="%1 MB" align=right interval=2000
 text x=35 y=70 value="out:" color=74,222,128
 text x=150 y=70 sensor=program program="d=$(awk '$2 == %quote00000000%quote {print $1; exit}' /proc/net/route); awk -v d=%quote$d:%quote '$1 == d {printf %quote%.2f %.2f%quote, $2 / 1048576, $10 / 1048576}' /proc/net/dev" line=1 format="%2 MB" align=right interval=2000
-clickarea x=-6 y=-5 w=174 h=94 hovercolor=225,238,250,64 hoverradius=10 onclick="nm-connection-editor"
+clickarea x=-6 y=-5 w=174 h=94 hovercolor=225,238,250,64 hoverradius=10 onclick="curumim-recursos rede || nm-connection-editor"
 </group>
 
 # ---- Tempo ligado ---------------------------------------------------------------

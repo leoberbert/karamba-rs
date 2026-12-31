@@ -172,6 +172,7 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
                         radius: lp.get_int("PANELRADIUS", 18).max(0),
                         padding: lp.get_int("PANELPAD", 10).max(0),
                     }),
+                    transparent: lp.get_bool("TRANSPARENT", false),
                     slots,
                 });
             }
@@ -194,6 +195,7 @@ pub fn parse(text: &str) -> Result<Theme, ParseError> {
                             shelf: None,
                             shelf_y: 0,
                             panel: None,
+                            transparent: false,
                             slots: Vec::new(),
                         })
                         .slots
@@ -307,6 +309,7 @@ fn karamba(lp: &LineParser, x: i32, y: i32, w: i32, h: i32) -> WindowCfg {
         leftbar: lp.get_bool("LEFTBAR", false),
         rightbar: lp.get_bool("RIGHTBAR", false),
         center: lp.get_bool("CENTER", false),
+        no_reserve: !lp.get_bool("RESERVE", true),
         interval: if interval == 0 { 1000 } else { interval },
         temp_unit: lp
             .get_string("TEMPUNIT")
@@ -472,6 +475,9 @@ mod tests {
         assert_eq!((w.temp_unit, w.interval), ('F', 500));
         let t = parse("karamba w=400 h=64 bottombar=true center=true").unwrap();
         assert!(t.window.bottombar && t.window.center && t.window.is_bar());
+        assert!(!t.window.no_reserve);
+        let t = parse("karamba w=400 h=64 bottombar=true reserve=false").unwrap();
+        assert!(t.window.no_reserve);
     }
 
     #[test]

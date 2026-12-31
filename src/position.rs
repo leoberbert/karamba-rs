@@ -11,7 +11,7 @@ pub struct Saved {
     pub pos: Option<(i32, i32)>,
     pub locked: Option<bool>,
     /// Dock drawn without its panel or shelf (menu "Transparent Dock").
-    pub transparent: bool,
+    pub transparent: Option<bool>,
     /// Dock icon size (px) chosen in the menu.
     pub icon_size: Option<i32>,
     /// Dock slides away when unused (menu "Auto-hide").
@@ -79,7 +79,7 @@ pub fn parse(text: &str) -> Saved {
     let mut section = "";
     let (mut x, mut y): (Option<i32>, Option<i32>) = (None, None);
     let mut locked = None;
-    let mut transparent = false;
+    let mut transparent = None;
     let mut hide = DockHide::Off;
     let mut icon_size = None;
     let mut offset = None;
@@ -95,7 +95,7 @@ pub fn parse(text: &str) -> Saved {
             ("theme", "widgetPosX") => x = v.trim().parse().ok(),
             ("theme", "widgetPosY") => y = v.trim().parse().ok(),
             ("internal", "lockedPosition") => locked = Some(v.trim() == "true"),
-            ("internal", "dockTransparent") => transparent = v.trim() == "true",
+            ("internal", "dockTransparent") => transparent = Some(v.trim() == "true"),
             ("internal", "dockIconSize") => icon_size = v.trim().parse().ok(),
             ("internal", "dockOffset") => offset = v.trim().parse().ok(),
             ("internal", "dockAutoHide") => {
@@ -121,7 +121,7 @@ pub fn parse(text: &str) -> Saved {
 fn serialize(s: &Saved) -> String {
     let mut out = String::new();
     if s.locked.is_some()
-        || s.transparent
+        || s.transparent.is_some()
         || s.icon_size.is_some()
         || s.hide != DockHide::Off
         || s.offset.is_some()
@@ -131,8 +131,8 @@ fn serialize(s: &Saved) -> String {
     if let Some(l) = s.locked {
         out.push_str(&format!("lockedPosition={l}\n"));
     }
-    if s.transparent {
-        out.push_str("dockTransparent=true\n");
+    if let Some(v) = s.transparent {
+        out.push_str(&format!("dockTransparent={v}\n"));
     }
     if let Some(v) = s.icon_size {
         out.push_str(&format!("dockIconSize={v}\n"));
@@ -201,7 +201,7 @@ pub fn save_hide(id: &str, hide: DockHide) {
 }
 
 pub fn save_transparent(id: &str, transparent: bool) {
-    update(id, |s| s.transparent = transparent);
+    update(id, |s| s.transparent = Some(transparent));
 }
 
 #[cfg(test)]
@@ -218,7 +218,7 @@ mod tests {
             Saved {
                 pos: Some((10, 0)),
                 locked: Some(true),
-                transparent: true,
+                transparent: Some(true),
                 icon_size: Some(48),
                 hide: DockHide::Smart,
                 offset: Some(-6),

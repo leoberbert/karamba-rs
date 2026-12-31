@@ -18,32 +18,43 @@
 # Extensões do karamba-rs (o SuperKaramba original ignora estas linhas):
 #   DOCK x y ICONSIZE SPACING ZOOM                ícones a partir de (x, y), lado a lado
 #        PANEL PANELCOLOR PANELRADIUS PANELPAD    painel arredondado atrás dos ícones
+#        TRANSPARENT                              começa só com os ícones (muda no menu)
 #        (ou SHELF/SHELFY: imagem esticada como faixa, no estilo antigo)
 #   DOCKAPP IDS="a b c"                           um ícone: o primeiro candidato instalado
 
 karamba x=128 y=608 w=768 h=160 bottombar=true center=true ontop=true locked=true
 
-defaultfont font="DejaVu Sans" fontsize=12
+defaultfont font="Inter" fontsize=12
 
-dock x=10 y=84 iconsize=64 spacing=12 zoom=1.5 panel=true panelcolor=24,25,33,215 panelradius=18 panelpad=10
+dock x=10 y=84 iconsize=64 spacing=12 zoom=1.5 panel=true panelcolor=24,25,33,215 panelradius=18 panelpad=10 transparent=true
 
-# Gerenciador de arquivos
-dockapp ids="org.gnome.Nautilus thunar caja-browser nemo pcmanfm pcmanfm-qt org.kde.dolphin com.system76.CosmicFiles"
-# Terminal
-dockapp ids="org.gnome.Console org.gnome.Terminal xfce4-terminal mate-terminal org.kde.konsole kitty foot Alacritty org.wezfurlong.wezterm com.system76.CosmicTerm xterm"
+# Os mesmos atalhos, na mesma ordem, da dock original do Curumim. Fora dele, os que não
+# existem somem.
+# Meu Computador
+dockapp ids="br.org.curumim.Computador"
 # Navegador
 dockapp ids="firefox firefox-esr org.mozilla.firefox chromium org.chromium.Chromium google-chrome com.google.Chrome brave-browser com.brave.Browser vivaldi-stable org.gnome.Epiphany"
+# Terminal
+dockapp ids="org.gnome.Console org.gnome.Terminal xfce4-terminal mate-terminal org.kde.konsole kitty foot Alacritty org.wezfurlong.wezterm com.system76.CosmicTerm xterm"
+# Ícones Mágicos (Curumim)
+dockapp ids="br.org.curumim.Magicos"
+# Gerenciador de arquivos
+dockapp ids="org.gnome.Nautilus thunar caja-browser nemo pcmanfm pcmanfm-qt org.kde.dolphin com.system76.CosmicFiles"
 # Editor de textos
 dockapp ids="org.gnome.TextEditor org.xfce.mousepad mousepad pluma org.gnome.gedit org.kde.kate org.kde.kwrite featherpad xed"
-# Programação
-dockapp ids="code com.microsoft.VSCode codium com.vscodium.codium org.gnome.Builder"
 # Imagens
 dockapp ids="org.gnome.Loupe org.gnome.eog eom org.xfce.ristretto ristretto org.kde.gwenview viewnior gimp org.gimp.GIMP"
 # Música e vídeo
 dockapp ids="org.gnome.Rhythmbox3 audacious org.strawberrymusicplayer.strawberry vlc org.videolan.VLC mpv org.gnome.Totem"
-# Mensagens
-dockapp ids="org.telegram.desktop com.discordapp.Discord thunderbird org.mozilla.Thunderbird"
+# Partições de disco
+dockapp ids="gparted org.gnome.DiskUtility org.kde.partitionmanager"
 # Monitor do sistema
 dockapp ids="org.gnome.SystemMonitor mate-system-monitor org.xfce.taskmanager xfce4-taskmanager io.missioncenter.MissionCenter org.kde.plasma-systemmonitor btop htop"
+# Som
+dockapp ids="org.pulseaudio.pavucontrol pavucontrol org.kde.pavucontrol-qt pavucontrol-qt"
+# Programação
+dockapp ids="code com.microsoft.VSCode codium com.vscodium.codium org.gnome.Builder"
+# Mensagens
+dockapp ids="org.telegram.desktop com.discordapp.Discord thunderbird org.mozilla.Thunderbird"
 # Configurações
 dockapp ids="org.gnome.Settings xfce-settings-manager mate-control-center systemsettings com.system76.CosmicSettings lxqt-config"

@@ -85,6 +85,11 @@ struct Cli {
     #[arg(long)]
     center: bool,
 
+    /// Let maximized windows cover bars and docks instead of stopping at them
+    /// (same as RESERVE=false on the KARAMBA line).
+    #[arg(long)]
+    no_reserve: bool,
+
     /// Output (monitor) name, e.g. DP-1 or eDP-1 (RandR monitor name on X11).
     #[arg(long)]
     output: Option<String>,
@@ -195,6 +200,7 @@ fn main() -> ExitCode {
         }),
         output: cli.output,
         center: cli.center,
+        no_reserve: cli.no_reserve,
         click_through: cli.click_through,
         watch: !cli.no_watch,
     };

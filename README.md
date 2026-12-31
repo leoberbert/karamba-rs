@@ -67,10 +67,10 @@ superior direito, atrás das janelas (como a área de trabalho). De cima para ba
 | Bloco | Mostra | Ao clicar |
 | --- | --- | --- |
 | Sistema | nome e versão (`/usr/lib/curumim/versao`; fora do Curumim, o `NAME` de `/etc/os-release`), kernel, núcleos e MHz | — |
-| CPU | uso em % e gráfico | btop num terminal |
-| Memória | usado / total em MB e barra | btop num terminal |
-| Disco | tamanho e espaço livre de `/`, com barra | gerenciador de arquivos |
-| Rede | IP, velocidade ↓/↑ e total recebido/enviado (in/out) | `nm-connection-editor` |
+| CPU | uso em % e gráfico | btop num terminal (no Curumim, só o processador) |
+| Memória | usado / total em MB e barra | btop num terminal (no Curumim, só a memória) |
+| Disco | tamanho e espaço livre de `/`, com barra | gerenciador de arquivos (no Curumim, leitura e gravação no btop) |
+| Rede | IP, velocidade ↓/↑ e total recebido/enviado (in/out) | `nm-connection-editor` (no Curumim, o tráfego no btop) |
 | Ligado há | tempo desde o boot | — |
 | Hora/data | relógio e data | `curumim-calendario` |
 | Desligar / Reiniciar | — | `curumim-sair` (menu que pergunta antes) |
@@ -112,7 +112,7 @@ widgetPosY=40
 | Chave | Item do menu | Valores |
 | --- | --- | --- |
 | `lockedPosition` | Posição travada | `true` / `false` (widgets que podem ser arrastados) |
-| `dockTransparent` | Dock transparente | `true` |
+| `dockTransparent` | Dock transparente | `true` / `false` (padrão do tema: `TRANSPARENT=` na linha `DOCK`) |
 | `dockIconSize` | Tamanho dos ícones | 24 a 96 (px) |
 | `dockOffset` | Distância da borda | px; positivo sobe, negativo desce |
 | `dockAutoHide` | Ocultar automaticamente / sob janelas | `true` / `smart` |
@@ -173,7 +173,7 @@ karamba-rs kurumin_classic kurumin_dock
 
 | Ambiente | Onde colocar |
 | --- | --- |
-| labwc (Curumim) | `~/.config/labwc/autostart`: `karamba-rs kurumin_classic kurumin_dock &` |
+| labwc (Curumim) | `~/.config/labwc/autostart`: `karamba-rs --layer bottom --no-reserve kurumin_classic kurumin_dock &` |
 | niri | `~/.config/niri/config.kdl`: `spawn-at-startup "karamba-rs" "kurumin_classic" "kurumin_dock"` |
 | sway | `~/.config/sway/config`: `exec karamba-rs kurumin_classic kurumin_dock` |
 | XFCE, MATE, LXQt | um `.desktop` em `~/.config/autostart/` com `Exec=karamba-rs kurumin_classic kurumin_dock` |
@@ -218,6 +218,7 @@ O pacote instala `/usr/bin/karamba-rs` e os temas de exemplo em
 | `--lang pt\|en\|auto` | idioma dos menus (padrão `pt`; `auto` segue o `LANG`) |
 | `--layer background\|bottom\|top\|overlay` | camada do layer-shell (padrão `bottom`; `top` se o tema tem `ONTOP`); no X11 `background`/`bottom` = abaixo das janelas, `top`/`overlay` = acima |
 | `--center` | centraliza o widget na borda (docks antigas feitas para 1024x768) |
+| `--no-reserve` | janelas maximizadas cobrem a dock em vez de parar acima dela (o mesmo que `RESERVE=false` na linha `KARAMBA`) |
 | `--output <NOME>` | monitor (ex.: `HDMI-A-1`, `eDP-1`; no X11, o nome do monitor RandR) |
 | `--click-through` | todos os cliques passam para a área de trabalho |
 | `--no-watch` | desliga o hot-reload |
@@ -344,6 +345,7 @@ esquisitices — por exemplo `value=""` exibe `""`.
 | `KARAMBA` x y w h locked interval tempunit right left top bottom ontop | ✓ |
 | `topbar` `bottombar` `leftbar` `rightbar` | ✓ zona exclusiva (Wayland) / `_NET_WM_STRUT_PARTIAL` (X11) |
 | `center` (extensão) | ✓ centraliza na borda (docks) |
+| `reserve` (extensão) | ✓ `false`: barras não reservam a faixa da tela |
 | `managed`, `onalldesktops` | widgets ficam sempre em todas as áreas de trabalho; `managed` é ignorado |
 | `DEFAULTFONT`, `TEXT` (fonte, `fontsize` em pixels, cor, `align`, `shadow`, `bgcolor`) | ✓ |
 | `IMAGE` (PNG/JPEG, caminho vindo de sensor, `pathroll`/`xroll`/`yroll`, `tooltip`) | ✓ — o tooltip aparece após 700 ms e fica dentro da área do widget |

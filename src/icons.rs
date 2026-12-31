@@ -181,7 +181,9 @@ impl Icons {
         };
         for theme in &self.themes {
             let mut dirs: Vec<&Dir> = theme.dirs.iter().collect();
-            dirs.sort_by_key(|d| distance(d));
+            // Themes such as Papirus keep a monochrome toolbar version of some icons under
+            // `actions`: at the same size, the full-colour one wins.
+            dirs.sort_by_key(|d| (distance(d), d.path.split('/').any(|p| p == "actions")));
             for d in dirs {
                 for root in &theme.roots {
                     for ext in ["png", "svg"] {
@@ -253,6 +255,28 @@ mod tests {
                 ("scalable/apps", 64, true, 512)
             ]
         );
+    }
+
+    #[test]
+    fn full_colour_icons_win_over_toolbar_ones() {
+        let root = std::env::temp_dir().join(format!("karamba-icons-{}", std::process::id()));
+        for d in ["24/actions", "24/apps"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+            std::fs::write(root.join(d).join("off.svg"), "").unwrap();
+        }
+        let (dirs, _) = parse_index(
+            "[Icon Theme]\nDirectories=24/actions,24/apps\n[24/actions]\nSize=24\n[24/apps]\nSize=24\n",
+        );
+        let icons = Icons {
+            themes: vec![Theme {
+                roots: vec![root.clone()],
+                dirs,
+            }],
+            pixmaps: Vec::new(),
+        };
+        let found = icons.find("off", 26);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(found, Some(root.join("24/apps/off.svg")));
     }
 
     #[test]

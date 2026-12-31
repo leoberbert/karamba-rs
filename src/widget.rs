@@ -468,7 +468,7 @@ impl Widget {
                     h.max(theme.window.h),
                 )
             });
-            let transparent = saved.transparent;
+            let transparent = saved.transparent.unwrap_or(def.transparent);
             let (icon_meters, background) =
                 dock_meters(&def, &apps, &mut images, &source, &mut meters, &mut zoomed);
             let panel = def
@@ -853,6 +853,9 @@ impl Widget {
     /// for magnified icons.
     pub fn reserve(&self) -> i32 {
         let cfg = &self.window;
+        if cfg.no_reserve {
+            return 0;
+        }
         // Auto-hide: windows use the whole screen; the dock covers them when shown.
         if self.dock.as_ref().is_some_and(|d| d.autohide) {
             return 0;
@@ -1322,6 +1325,9 @@ mod tests {
         ));
         // The strip above the icons is left for magnification, not reserved.
         assert_eq!(w.reserve(), 68);
+        w.window.no_reserve = true;
+        assert_eq!(w.reserve(), 0);
+        w.window.no_reserve = false;
         // The icon strip and the click areas; the room above stays free.
         assert_eq!(
             w.input_rects(false).unwrap(),

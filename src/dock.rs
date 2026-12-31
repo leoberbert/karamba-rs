@@ -204,6 +204,7 @@ mod tests {
             zoom: 1.8,
             shelf: None,
             shelf_y: 100,
+            transparent: false,
             panel: None,
             slots: slots
                 .iter()

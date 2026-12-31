@@ -219,7 +219,7 @@ impl Picker {
             w: CAT_W - PAD - 4.0,
             h: h - TITLE_H - PAD,
         };
-        fill_round(pm, side, ROW_RADIUS + 3.0, HOVER);
+        fill_round(pm, side, ROW_RADIUS + 3.0, palette().hover);
         let Some(font) = text.font("Sans", false) else {
             return;
         };
@@ -232,7 +232,7 @@ impl Picker {
             w: w - 2.0 * PAD,
             h: TITLE_H - PAD - 6.0,
         };
-        fill_round(pm, field, ROW_RADIUS + 2.0, HOVER);
+        fill_round(pm, field, ROW_RADIUS + 2.0, palette().hover);
         let text_x = (PAD + 14.0) as i32;
         let text_y = middle(field.y, field.h);
         if self.query.is_empty() {
@@ -241,9 +241,27 @@ impl Picker {
             } else {
                 "Type to search applications…"
             };
-            text.draw(pm, &font, FONT_PX, hint, text_x, text_y, MUTED, ALL);
+            text.draw(
+                pm,
+                &font,
+                FONT_PX,
+                hint,
+                text_x,
+                text_y,
+                palette().muted,
+                ALL,
+            );
         } else {
-            text.draw(pm, &font, FONT_PX, &self.query, text_x, text_y, TEXT, ALL);
+            text.draw(
+                pm,
+                &font,
+                FONT_PX,
+                &self.query,
+                text_x,
+                text_y,
+                palette().text,
+                ALL,
+            );
         }
         // Caret after the text.
         let caret_x = text_x as f32 + text.width(&font, FONT_PX, &self.query) as f32 + 1.0;
@@ -254,7 +272,7 @@ impl Picker {
             h: line_h as f32,
         };
         if self.caret_on {
-            fill_round(pm, caret, 0.0, ACCENT);
+            fill_round(pm, caret, 0.0, palette().accent);
         }
 
         for (i, (en, pt, _)) in CATEGORIES.iter().enumerate() {
@@ -268,11 +286,15 @@ impl Picker {
                 h: ROW_H - 8.0,
             };
             if selected {
-                fill_round(pm, row, ROW_RADIUS, ACCENT);
+                fill_round(pm, row, ROW_RADIUS, palette().accent);
             } else if hovered {
-                fill_round(pm, row, ROW_RADIUS, HOVER);
+                fill_round(pm, row, ROW_RADIUS, palette().hover);
             }
-            let color = if selected { Color::WHITE } else { TEXT };
+            let color = if selected {
+                Color::WHITE
+            } else {
+                palette().text
+            };
             let label = if self.portuguese { pt } else { en };
             text.draw(
                 pm,
@@ -305,7 +327,7 @@ impl Picker {
                 msg,
                 CAT_W as i32 + 14,
                 middle(TITLE_H, ROW_H),
-                MUTED,
+                palette().muted,
                 clip,
             );
             return;
@@ -324,9 +346,9 @@ impl Picker {
             // The pointer's row in the accent colour; the keyboard's (what Enter adds)
             // softly while searching.
             if self.hovered == Some(Hit::Row(row)) {
-                fill_round(pm, r, ROW_RADIUS, ACCENT);
+                fill_round(pm, r, ROW_RADIUS, palette().accent);
             } else if self.scroll + row == self.selected && !self.query.is_empty() {
-                fill_round(pm, r, ROW_RADIUS, HOVER);
+                fill_round(pm, r, ROW_RADIUS, palette().hover);
             }
             let app = &self.apps[i];
             let icons = &self.icons;
@@ -354,7 +376,11 @@ impl Picker {
                 &app.name,
                 x,
                 middle(top, ROW_H),
-                TEXT,
+                if self.hovered == Some(Hit::Row(row)) {
+                    Color::WHITE
+                } else {
+                    palette().text
+                },
                 clip,
             );
         }
@@ -374,7 +400,7 @@ impl Picker {
                     h: bar,
                 },
                 2.0,
-                MUTED,
+                palette().muted,
             );
         }
     }

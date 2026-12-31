@@ -3,8 +3,8 @@
 //! added by Python scripts and "To Desktop" has no meaning here (widgets are on every
 //! desktop), so both are left out. Docks add entries to edit their applications.
 //!
-//! Drawn in a current style shared with the application picker: dark translucent
-//! rounded panel, icons from the desktop's icon theme, rounded highlight, switches.
+//! Drawn in a current style shared with the application picker: translucent rounded
+//! panel, light or dark like the desktop, icons from the desktop's icon theme, rounded highlight, switches.
 
 use tiny_skia::{FillRule, Paint, Pixmap, PixmapPaint, Transform};
 
@@ -105,36 +105,119 @@ impl Stepper {
 const STEP_BTN: f32 = 22.0;
 const STEP_VALUE: f32 = 54.0;
 
-/// Palette shared by the popups.
+/// Look shared by the popups and the dock's labels: light or dark, like the desktop.
 pub mod style {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use crate::theme::Color;
 
-    pub const PANEL: Color = Color {
-        r: 30,
-        g: 31,
-        b: 38,
-        a: 242,
+    pub struct Palette {
+        pub panel: Color,
+        pub border: Color,
+        pub text: Color,
+        pub muted: Color,
+        pub disabled: Color,
+        pub accent: Color,
+        pub hover: Color,
+        /// Stepper buttons, and switches that are off.
+        pub control: Color,
+        pub off: Color,
+        pub label: Color,
+    }
+
+    const fn alpha(v: u8, a: u8) -> Color {
+        Color {
+            r: v,
+            g: v,
+            b: v,
+            a,
+        }
+    }
+
+    const DARK: Palette = Palette {
+        panel: Color {
+            r: 30,
+            g: 31,
+            b: 38,
+            a: 242,
+        },
+        border: alpha(255, 28),
+        text: Color::rgb(232, 234, 240),
+        muted: Color::rgb(140, 144, 156),
+        disabled: Color::rgb(105, 108, 118),
+        accent: Color::rgb(76, 132, 255),
+        hover: alpha(255, 22),
+        control: alpha(255, 40),
+        off: alpha(255, 60),
+        label: alpha(20, 190),
     };
-    pub const BORDER: Color = Color {
-        r: 255,
-        g: 255,
-        b: 255,
-        a: 28,
+
+    const LIGHT: Palette = Palette {
+        panel: Color {
+            r: 247,
+            g: 249,
+            b: 251,
+            a: 247,
+        },
+        border: alpha(0, 34),
+        text: Color::rgb(36, 56, 76),
+        muted: Color::rgb(104, 118, 132),
+        disabled: Color::rgb(164, 172, 181),
+        accent: Color::rgb(24, 124, 196),
+        hover: alpha(0, 14),
+        control: alpha(0, 20),
+        off: alpha(0, 70),
+        label: alpha(250, 235),
     };
-    pub const TEXT: Color = Color::rgb(232, 234, 240);
-    pub const MUTED: Color = Color::rgb(140, 144, 156);
-    pub const DISABLED: Color = Color::rgb(105, 108, 118);
-    pub const ACCENT: Color = Color::rgb(76, 132, 255);
+
     pub const DANGER: Color = Color::rgb(222, 64, 72);
-    pub const HOVER: Color = Color {
-        r: 255,
-        g: 255,
-        b: 255,
-        a: 22,
-    };
     pub const RADIUS: f32 = 12.0;
     pub const ROW_RADIUS: f32 = 7.0;
     pub const FONT_PX: f32 = 13.5;
+
+    static IS_LIGHT: AtomicBool = AtomicBool::new(false);
+    static POINTER_IN: AtomicBool = AtomicBool::new(false);
+
+    pub fn palette() -> &'static Palette {
+        if IS_LIGHT.load(Ordering::Relaxed) {
+            &LIGHT
+        } else {
+            &DARK
+        }
+    }
+
+    /// Checks the desktop's choice again when the pointer comes in, before any popup or
+    /// label is needed. In a thread: asking the settings must not hold the animation.
+    pub fn pointer(inside: bool) {
+        if !POINTER_IN.swap(inside, Ordering::Relaxed) && inside {
+            let _ = std::thread::Builder::new()
+                .stack_size(128 * 1024)
+                .spawn(|| IS_LIGHT.store(desktop_is_light(), Ordering::Relaxed));
+        }
+    }
+
+    fn desktop_is_light() -> bool {
+        let get = |key: &str| {
+            let out = std::process::Command::new("gsettings")
+                .args(["get", "org.gnome.desktop.interface", key])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (!v.is_empty()).then_some(v)
+        };
+        is_light(get("color-scheme").as_deref(), || get("gtk-theme"))
+    }
+
+    /// The desktop's `color-scheme`; without a preference, the name of the GTK theme.
+    /// Dark when neither is known.
+    pub fn is_light(scheme: Option<&str>, theme: impl FnOnce() -> Option<String>) -> bool {
+        match scheme {
+            Some(s) if s.contains("dark") => false,
+            Some(s) if s.contains("light") => true,
+            _ => theme().is_some_and(|t| !t.to_lowercase().contains("dark")),
+        }
+    }
 }
 
 use style::*;
@@ -168,7 +251,7 @@ pub fn panel(pm: &mut Pixmap) {
         w,
         h,
     };
-    fill_round(pm, outer, RADIUS, BORDER);
+    fill_round(pm, outer, RADIUS, palette().border);
     let inner = RectF {
         x: 1.0,
         y: 1.0,
@@ -177,7 +260,7 @@ pub fn panel(pm: &mut Pixmap) {
     };
     // Border drawn as the ring left around an opaque inner panel.
     if let Some(path) = rounded_rect(inner, RADIUS - 1.0) {
-        let mut p = paint(PANEL);
+        let mut p = paint(palette().panel);
         p.blend_mode = tiny_skia::BlendMode::Source;
         pm.fill_path(&path, &p, FillRule::Winding, Transform::identity(), None);
     }
@@ -197,7 +280,7 @@ fn make_entry(
         icon: icons
             .load(&format!("{icon}-symbolic"), ICON as u32)
             .or_else(|| icons.load(icon, ICON as u32))
-            .map(|i| tint(&i, TEXT)),
+            .map(|i| tint(&i, palette().text)),
         checked: None,
         enabled,
         separator_before,
@@ -564,7 +647,16 @@ impl Menu {
         let (_, line_h) = text.line_metrics(&font, FONT_PX);
         let middle = |top: f32, h: f32| (top + (h - line_h as f32) / 2.0).round() as i32;
         if let Some(h) = &self.header {
-            text.draw(pm, &font, FONT_PX, h, 14, middle(PAD, HEADER_H), MUTED, ALL);
+            text.draw(
+                pm,
+                &font,
+                FONT_PX,
+                h,
+                14,
+                middle(PAD, HEADER_H),
+                palette().muted,
+                ALL,
+            );
         }
         for (i, e) in self.entries.iter().enumerate() {
             let top = self.tops[i];
@@ -575,7 +667,7 @@ impl Menu {
                     w: w - 24.0,
                     h: 1.0,
                 };
-                fill_round(pm, line, 0.0, BORDER);
+                fill_round(pm, line, 0.0, palette().border);
             }
             let hovered = self.hovered == Some(i);
             let row = RectF {
@@ -588,15 +680,17 @@ impl Menu {
             if armed {
                 fill_round(pm, row, ROW_RADIUS, DANGER);
             } else if hovered {
-                fill_round(pm, row, ROW_RADIUS, ACCENT);
+                fill_round(pm, row, ROW_RADIUS, palette().accent);
             }
             if let Some(img) = &e.icon {
+                let on_accent = (hovered || armed).then(|| tint(img, Color::WHITE));
+                let img = on_accent.as_ref().unwrap_or(img);
                 icon(pm, img, 14.0, top + (ROW_H - ICON) / 2.0, ICON, !e.enabled);
             }
             let color = match (e.enabled, hovered || armed) {
-                (false, _) => DISABLED,
+                (false, _) => palette().disabled,
                 (true, true) => Color::WHITE,
-                (true, false) => TEXT,
+                (true, false) => palette().text,
             };
             let label = match (&e.confirm, armed) {
                 (Some(c), true) => c,
@@ -623,17 +717,14 @@ impl Menu {
                 };
                 let minus = btn(right - 2.0 * STEP_BTN - STEP_VALUE);
                 let plus = btn(right - STEP_BTN);
-                let bg = Color {
-                    a: 40,
-                    ..Color::WHITE
-                };
+                let bg = palette().control;
                 for (r, sign, can) in [
                     (minus, "−", st.value > st.min),
                     (plus, "+", st.value < st.max),
                 ] {
                     fill_round(pm, r, 6.0, bg);
                     let tw = text.width(&font, FONT_PX + 1.0, sign) as f32;
-                    let c = if can { Color::WHITE } else { DISABLED };
+                    let c = if can { color } else { palette().disabled };
                     text.draw(
                         pm,
                         &font,
@@ -667,18 +758,19 @@ impl Menu {
                     h: SWITCH.1,
                 };
                 let track_color = match (on, hovered) {
-                    (true, false) => ACCENT,
+                    (true, false) => palette().accent,
                     (true, true) => Color::WHITE,
-                    (false, _) => Color {
-                        a: 60,
-                        ..Color::WHITE
-                    },
+                    (false, _) => palette().off,
                 };
                 fill_round(
                     pm,
                     track,
                     SWITCH.1 / 2.0,
-                    if e.enabled { track_color } else { BORDER },
+                    if e.enabled {
+                        track_color
+                    } else {
+                        palette().border
+                    },
                 );
                 let d = SWITCH.1 - 4.0;
                 let knob = RectF {
@@ -691,7 +783,11 @@ impl Menu {
                     w: d,
                     h: d,
                 };
-                let knob_color = if on && hovered { ACCENT } else { Color::WHITE };
+                let knob_color = if on && hovered {
+                    palette().accent
+                } else {
+                    Color::WHITE
+                };
                 fill_round(pm, knob, d / 2.0, knob_color);
             }
         }
@@ -701,6 +797,16 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn popups_follow_the_desktop_scheme() {
+        let theme = |t: &'static str| move || Some(t.to_string());
+        assert!(style::is_light(Some("'prefer-light'"), theme("'x-dark'")));
+        assert!(!style::is_light(Some("'prefer-dark'"), theme("'x'")));
+        assert!(style::is_light(Some("'default'"), theme("'Adwaita'")));
+        assert!(!style::is_light(Some("'default'"), theme("'Adwaita-dark'")));
+        assert!(!style::is_light(None, || None));
+    }
 
     #[test]
     fn rows_hit_and_bars_have_no_lock_entry() {

@@ -1,0 +1,36 @@
+name: Gerar release
+
+# Publica a versão do Cargo.toml, com o .deb compilado no Debian 13.
+on: workflow_dispatch
+
+concurrency: release
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    container: rust:1-trixie
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Preparar
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends gh jq libxkbcommon-dev pkg-config
+          cargo install cargo-deb --locked
+
+      - name: Testar e gerar o pacote
+        run: |
+          versao="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          echo "VERSAO=$versao" >>"$GITHUB_ENV"
+          cargo test --locked
+          cargo deb --locked -o "karamba-rs-$versao.deb"
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSAO" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "karamba-rs $VERSAO" --generate-notes "karamba-rs-$VERSAO.deb"
